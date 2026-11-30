@@ -756,147 +756,6 @@ function temKitFesta() {
     return carrinho.some(i => ehItemKit(i.nome));
 }
 
-function validarDataHoraPedido() {
-    const dataStr = document.getElementById('checkoutData').value;
-    const horaStr = document.getElementById('checkoutHora').value;
-    const tipoLogistica = document.getElementById('checkoutLogistica').value;
-
-    if (!dataStr || !horaStr) return { ok: false, msg: 'Selecione a data e o horário.' };
-
-    const agora = new Date();
-    const hojeStr = hojeLocalStr();
-    const amanhaStr = somarDias(hojeStr, 1);
-    const dataPedido = new Date(dataStr + 'T' + horaStr + ':00');
-    const dia = diaSemana(dataStr);
-    const feriado = ehFeriado(dataStr);
-    const nomeDiaStr = nomeDia(dia) + (feriado ? ' (feriado)' : '');
-
-    if (dataPedido < agora) {
-        return { ok: false, msg: 'A data/horário escolhida já passou. Escolha uma data futura.' };
-    }
-
-    const temKit = temKitFesta();
-    const temKitOuSalgado = carrinhoTemKitOuSalgado();
-    const horaAtualMin = agora.getHours() * 60 + agora.getMinutes();
-    const limite16Min = 16 * 60;
-
-    // ===== REGRA 4: sábado/domingo não recebem kit/salgados para o MESMO fim de semana =====
-    if (temKitOuSalgado) {
-        const diaHoje = diaSemana(hojeStr);
-        const hojeEhFimSemana = (diaHoje === 0 || diaHoje === 6);
-        const destinoEhFimSemana = (dia === 0 || dia === 6);
-
-        if (hojeEhFimSemana && destinoEhFimSemana) {
-            return {
-                ok: false,
-                msg: 'Pedidos de Kit Festa e salgados não são aceitos no sábado e domingo para o mesmo fim de semana. Escolha uma data a partir da próxima semana.'
-            };
-        }
-    }
-
-    // ===== REGRA 3: sábado/domingo/feriado → até sexta anterior às 16h =====
-    if (dia === 0 || dia === 6 || feriado) {
-        let diasAteSexta = (dia - 5 + 7) % 7;
-        if (diasAteSexta === 0) diasAteSexta = 7;
-        const sextaAnterior = somarDias(dataStr, -diasAteSexta);
-
-        if (hojeStr > sextaAnterior) {
-            return {
-                ok: false,
-                msg: 'Pedidos para ' + nomeDiaStr + ' devem ser feitos até a sexta-feira anterior às 16h. Escolha uma data posterior.'
-            };
-        }
-        if (hojeStr === sextaAnterior && horaAtualMin > limite16Min) {
-            return {
-                ok: false,
-                msg: 'Pedidos para ' + nomeDiaStr + ' devem ser feitos até a sexta-feira anterior às 16h. Escolha uma data posterior.'
-            };
-        }
-    }
-
-    // ===== REGRA 1: mesmo dia → até 16h + antecedência =====
-    if (dataStr === hojeStr) {
-        if (horaAtualMin > limite16Min) {
-            return { ok: false, msg: 'Pedidos para hoje devem ser feitos até às 16h00. Escolha outra data.' };
-        }
-        const [hh, mm] = horaStr.split(':').map(Number);
-        const horaPedidoMin = hh * 60 + mm;
-        const minAntecedencia = temKit
-            ? REGRAS_HORARIOS.antecedenciaKitMin * 60
-            : REGRAS_HORARIOS.antecedenciaItensMin * 60;
-        if (horaPedidoMin - horaAtualMin < minAntecedencia) {
-            const tipo = temKit ? 'Kit Festa (2h)' : 'itens (1h)';
-            return { ok: false, msg: 'Para pedidos no mesmo dia, o ' + tipo + ' exige antecedência mínima. Escolha um horário mais tarde ou outra data.' };
-        }
-    }
-
-    // ===== REGRA 2: dia seguinte → 08h antes das 16h, 10h depois =====
-    if (dataStr === amanhaStr) {
-        const [hh, mm] = horaStr.split(':').map(Number);
-        const horaPedidoMin = hh * 60 + mm;
-        const antesDas16 = horaAtualMin < limite16Min;
-        const inicioTxt = antesDas16 ? REGRAS_HORARIOS.proximoDiaAntes16 : REGRAS_HORARIOS.proximoDiaDepois16;
-        const inicioMin = parseInt(inicioTxt.split(':')[0]) * 60;
-        if (horaPedidoMin < inicioMin) {
-            return {
-                ok: false,
-                msg: 'Para pedidos no dia seguinte, o horário mínimo é ' + inicioTxt + '. Escolha um horário mais tarde.'
-            };
-        }
-    }
-
-    // ===== REGRA 2: demais dias posteriores → a partir das 08h =====
-    if (dataStr > amanhaStr) {
-        const [hh, mm] = horaStr.split(':').map(Number);
-        const horaPedidoMin = hh * 60 + mm;
-        const inicioMin = parseInt(REGRAS_HORARIOS.demaisDiasInicio.split(':')[0]) * 60;
-        if (horaPedidoMin < inicioMin) {
-            return {
-                ok: false,
-                msg: 'Para esta data, o horário mínimo é ' + REGRAS_HORARIOS.demaisDiasInicio + '. Escolha um horário mais tarde.'
-            };
-        }
-    }
-
-    // ===== Janela de retirada/entrega =====
-    const janela = janelaHorario(tipoLogistica, dataStr);
-    const [hIni, mIni] = janela.inicio.split(':').map(Number);
-    const [hFim, mFim] = janela.fim.split(':').map(Number);
-    const [hh, mm] = horaStr.split(':').map(Number);
-    const horaMin = hh * 60 + mm;
-    const iniMin = hIni * 60 + mIni;
-    const fimMin = hFim * 60 + mFim;
-    if (horaMin < iniMin || horaMin > fimMin) {
-        const tipo = tipoLogistica === 'Retirada' ? 'retirada' : 'entrega';
-        return { ok: false, msg: 'Horário de ' + tipo + ' para ' + nomeDiaStr + ': das ' + janela.inicio + ' às ' + janela.fim + '. Escolha um horário dentro dessa janela.' };
-    }
-
-    return { ok: true };
-}
-        function atualizarHorarioInfo() {
-            const dataStr = document.getElementById('checkoutData').value;
-            const tipoLogistica = document.getElementById('checkoutLogistica').value;
-            const el = document.getElementById('horarioInfoTexto');
-            const horaInput = document.getElementById('checkoutHora');
-            if (!dataStr) {
-                el.textContent = 'Selecione a data para ver os horários disponíveis.';
-                if (horaInput) { horaInput.min = ''; horaInput.max = ''; }
-                return;
-            }
-            const dia = diaSemana(dataStr);
-            const feriado = ehFeriado(dataStr);
-            const nomeDiaStr = nomeDia(dia) + (feriado ? ' (feriado)' : '');
-            const janela = janelaHorario(tipoLogistica, dataStr);
-            const tipo = tipoLogistica === 'Retirada' ? 'Retirada' : 'Entrega';
-            if (horaInput) {
-                horaInput.min = janela.inicio;
-                horaInput.max = janela.fim;
-            }
-            el.innerHTML = tipo + ' em <strong>' + nomeDiaStr + '</strong>: das <strong>' + janela.inicio + '</strong> às <strong>' + janela.fim + '</strong>.<br>' +
-    (temKitFesta()
-        ? 'Mesmo dia até 16h com 2h de antecedência · Próximo dia a partir das 08h (ou 10h se pedido após 16h) · Sáb/dom/feriado até sexta anterior às 16h.'
-        : 'Mesmo dia até 16h com 1h de antecedência · Próximo dia a partir das 08h (ou 10h se pedido após 16h) · Demais dias a partir das 08h.');
-        }
         function ehPorQuilo(p) {
             if (!p) return false;
             const nomeCat = (p.categoria_nome || '').toLowerCase();
@@ -3882,6 +3741,408 @@ function textoPrazo(prazo) {
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', iniciar);
     else iniciar();
 })();
+/* ============================================================
+   CENTOS — LIMITES POR QUANTIDADE
+   25 un  → 1 sabor (fixo)
+   50 un  → mínimo 1, máximo 3
+   100 un → mínimo 2, máximo 5
+   Colar no FINAL da mesma <script> do cardápio.
+   ============================================================ */
+(function () {
+    'use strict';
+
+    var REGRAS_CENTO = {
+        25:  { min: 1, max: 1 },
+        50:  { min: 2, max: 3 },
+        100: { min: 2, max: 5 }
+    };
+
+    function chipsBox() { return document.getElementById('kmSalgadosChips'); }
+    function btnConfirmar() { return document.getElementById('btnKmConfirm'); }
+    function infoEl() { return document.getElementById('kmSalgadosInfo'); }
+
+    function modoCentoAtivo() {
+        try { return typeof modoCento !== 'undefined' && !!modoCento; }
+        catch (e) { return false; }
+    }
+
+    function qtdSelecionada() {
+        return document.querySelectorAll('#kmSalgadosChips .km-chip.selected').length;
+    }
+
+    // Descobre a quantidade (25/50/100) do cento em edição
+    function qtdCentoAtual() {
+        // 1) texto da composição: "Quantidade: 100 · Tipo: ..."
+        var comp = document.getElementById('kmComposicao');
+        if (comp) {
+            var m = String(comp.textContent || '').match(/Quantidade\s*[:·]?\s*(\d+)/i);
+            if (m) {
+                var n = parseInt(m[1], 10);
+                if (REGRAS_CENTO[n]) return n;
+            }
+        }
+        // 2) fallback: limite legado gravado no container
+        var box = chipsBox();
+        var legado = box ? parseInt(box.dataset.max || '0', 10) : 0;
+        if (legado >= 5) return 100;
+        if (legado >= 2) return 50;
+        return 25;
+    }
+
+    function regraAtual() {
+        return REGRAS_CENTO[qtdCentoAtual()] || REGRAS_CENTO[100];
+    }
+
+    function ajustarLimites() {
+        if (!modoCentoAtivo()) return;
+        var box = chipsBox();
+        if (!box) return;
+
+        var qtd = qtdCentoAtual();
+        var regra = REGRAS_CENTO[qtd] || REGRAS_CENTO[100];
+
+        box.dataset.max = String(regra.max);
+        box.dataset.min = String(regra.min);
+
+        var info = infoEl();
+        if (info) {
+            if (regra.min === regra.max) {
+                info.textContent = 'Selecione ' + regra.max +
+                    (regra.max > 1 ? ' sabores' : ' sabor') + ' para o cento de ' + qtd + ' un';
+            } else {
+                info.textContent = 'Escolha de ' + regra.min + ' a ' + regra.max +
+                    ' sabores para o cento de ' + qtd + ' un (divididos igualmente)';
+            }
+        }
+    }
+
+    function validarBotao() {
+        if (!modoCentoAtivo()) return;
+        ajustarLimites();
+        var regra = regraAtual();
+        var sel = qtdSelecionada();
+        var btn = btnConfirmar();
+        if (btn) btn.disabled = sel < regra.min || sel > regra.max;
+    }
+
+    // 1) Ao abrir o modal do cento
+    if (typeof window.abrirCentoModal === 'function') {
+        var _abrirCentoModal = window.abrirCentoModal;
+        window.abrirCentoModal = function () {
+            var r = _abrirCentoModal.apply(this, arguments);
+            setTimeout(validarBotao, 0);
+            setTimeout(validarBotao, 120);
+            return r;
+        };
+    }
+
+    // 2) Revalida em qualquer clique dentro do modal (chips, troca de tamanho, etc.)
+    document.addEventListener('click', function (e) {
+        if (!modoCentoAtivo()) return;
+        var overlay = document.getElementById('kitModalOverlay');
+        if (!overlay || !overlay.contains(e.target)) return;
+        setTimeout(validarBotao, 50);
+        setTimeout(validarBotao, 250);
+    }, true);
+
+    // 3) Sobrescreve a validação (antes exigia o máximo de sabores)
+    if (typeof window.verificarKitCompleto === 'function') {
+        var _verificarKitCompleto = window.verificarKitCompleto;
+        window.verificarKitCompleto = function () {
+            if (modoCentoAtivo()) { validarBotao(); return; }
+            return _verificarKitCompleto.apply(this, arguments);
+        };
+    }
+
+    // 4) Garante os limites na confirmação
+    if (typeof window.confirmarCento === 'function') {
+        var _confirmarCento = window.confirmarCento;
+        window.confirmarCento = function () {
+            var regra = regraAtual();
+            var sel = qtdSelecionada();
+
+            if (sel < regra.min) {
+                if (typeof mostrarToast === 'function') {
+                    mostrarToast(
+                        regra.min === 1
+                            ? 'Selecione pelo menos 1 sabor para o cento.'
+                            : 'Selecione pelo menos ' + regra.min + ' sabores para o cento.',
+                        'error'
+                    );
+                }
+                return;
+            }
+            if (sel > regra.max) {
+                if (typeof mostrarToast === 'function') {
+                    mostrarToast('Máximo de ' + regra.max + ' sabores para este cento.', 'error');
+                }
+                return;
+            }
+            return _confirmarCento.apply(this, arguments);
+        };
+    }
+
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', validarBotao);
+    } else {
+        validarBotao();
+    }
+})();
+/* ============================================================
+   1) DETECÇÃO — somente Kit Festa e Festa na Caixa
+   ============================================================ */
+function itemEhKitFesta(item) {
+    if (!item) return false;
+    const rx = /kit\s*festa|festa\s*na\s*caixa/i;
+    if (rx.test(String(item.nome || ''))) return true;
+    if (rx.test(String(item.label || ''))) return true;
+    if (rx.test(String(item.descricao || ''))) return true;
+    let prod = null;
+    try {
+        prod = (typeof produtosData !== 'undefined' ? produtosData : [])
+            .find(x => String(x.id) === String(item.id));
+    } catch (e) { prod = null; }
+    if (prod) {
+        if (rx.test(String(prod.categoria_nome || ''))) return true;
+        if (rx.test(String(prod.name || ''))) return true;
+    }
+    return false;
+}
+
+function temKitFestaNoCarrinho() {
+    try {
+        return (Array.isArray(carrinho) ? carrinho : []).some(itemEhKitFesta);
+    } catch (e) { return false; }
+}
+
+/* ============================================================
+   2) AUXILIARES DE HORÁRIO
+   ============================================================ */
+function hhmmParaMin(txt) {
+    const p = String(txt || '0:0').split(':');
+    return (parseInt(p[0], 10) || 0) * 60 + (parseInt(p[1], 10) || 0);
+}
+
+function validarJanelaHorario(tipoLogistica, dataStr, horaStr, nomeDiaStr) {
+    const janela = janelaHorario(tipoLogistica, dataStr);
+    const horaMin = hhmmParaMin(horaStr);
+    if (horaMin < hhmmParaMin(janela.inicio) || horaMin > hhmmParaMin(janela.fim)) {
+        const tipo = tipoLogistica === 'Retirada' ? 'retirada' : 'entrega';
+        return {
+            ok: false,
+            msg: 'Horário de ' + tipo + ' para ' + nomeDiaStr + ': das ' +
+                 janela.inicio + ' às ' + janela.fim +
+                 '. Escolha um horário dentro dessa janela.'
+        };
+    }
+    return { ok: true };
+}
+
+/* ============================================================
+   3) REGRAS DO KIT FESTA / FESTA NA CAIXA
+   Semana considerada: segunda a domingo
+   ============================================================ */
+function validarRegrasKitFesta(dataStr, horaStr, tipoLogistica) {
+    const LIMITE_16 = 16 * 60;
+    const agora = new Date();
+    const hojeStr = hojeLocalStr();
+    const amanhaStr = somarDias(hojeStr, 1);
+    const horaAtualMin = agora.getHours() * 60 + agora.getMinutes();
+
+    const dia = diaSemana(dataStr);
+    const feriado = ehFeriado(dataStr);
+    const nomeDiaStr = nomeDia(dia) + (feriado ? ' (feriado)' : '');
+
+    // Semana atual: segunda → domingo
+    const dowHoje = diaSemana(hojeStr);              // 0 = domingo
+    const segundaAtual = somarDias(hojeStr, -((dowHoje + 6) % 7));
+    const sextaAtual = somarDias(segundaAtual, 4);
+    const sabadoAtual = somarDias(segundaAtual, 5);
+    const domingoAtual = somarDias(segundaAtual, 6);
+
+    // (1) Fim de semana DESTA semana → pedido até sexta às 16h
+    if (dataStr === sabadoAtual || dataStr === domingoAtual) {
+        const prazoOk = (hojeStr < sextaAtual) ||
+                        (hojeStr === sextaAtual && horaAtualMin <= LIMITE_16);
+        if (!prazoOk) {
+            return {
+                ok: false,
+                msg: 'Para o fim de semana desta semana, o pedido de Kit Festa / Festa na Caixa deve ser feito até sexta-feira às 16h. Escolha uma data a partir da próxima semana.'
+            };
+        }
+        return validarJanelaHorario(tipoLogistica, dataStr, horaStr, nomeDiaStr);
+    }
+
+    // (2) Mesmo dia → pedido até às 16h
+    if (dataStr === hojeStr) {
+        if (horaAtualMin > LIMITE_16) {
+            return {
+                ok: false,
+                msg: 'Para o mesmo dia, o pedido de Kit Festa / Festa na Caixa deve ser feito até às 16h. Escolha outra data.'
+            };
+        }
+        return validarJanelaHorario(tipoLogistica, dataStr, horaStr, nomeDiaStr);
+    }
+
+    // (3) Dia seguinte → a partir das 08h (pedido até 16h) ou 10h (pedido após 16h)
+    if (dataStr === amanhaStr) {
+        const inicioTxt = (horaAtualMin < LIMITE_16) ? '08:00' : '10:00';
+        if (hhmmParaMin(horaStr) < hhmmParaMin(inicioTxt)) {
+            return {
+                ok: false,
+                msg: 'Para entrega no dia seguinte, o horário mínimo é ' + inicioTxt +
+                     (horaAtualMin < LIMITE_16
+                        ? ' (pedido feito antes das 16h).'
+                        : ' (pedido feito após as 16h).') +
+                     ' Escolha um horário mais tarde.'
+            };
+        }
+        return validarJanelaHorario(tipoLogistica, dataStr, horaStr, nomeDiaStr);
+    }
+
+    // (4) Demais dias, incluindo fins de semana de semanas futuras → qualquer horário de pedido
+    return validarJanelaHorario(tipoLogistica, dataStr, horaStr, nomeDiaStr);
+}
+
+/* ============================================================
+   4) VALIDAÇÃO PRINCIPAL
+   ============================================================ */
+function validarDataHoraPedido() {
+    const dataStr = document.getElementById('checkoutData').value;
+    const horaStr = document.getElementById('checkoutHora').value;
+    const tipoLogistica = document.getElementById('checkoutLogistica').value;
+
+    if (!dataStr || !horaStr) return { ok: false, msg: 'Selecione a data e o horário.' };
+
+    const agora = new Date();
+    const dataPedido = new Date(dataStr + 'T' + horaStr + ':00');
+    if (dataPedido < agora) {
+        return { ok: false, msg: 'A data/horário escolhida já passou. Escolha uma data futura.' };
+    }
+
+    // ===== KIT FESTA / FESTA NA CAIXA → regras novas =====
+    if (temKitFestaNoCarrinho()) {
+        return validarRegrasKitFesta(dataStr, horaStr, tipoLogistica);
+    }
+
+    // ===== DEMAIS CATEGORIAS → regras atuais, sem alteração =====
+    const hojeStr = hojeLocalStr();
+    const amanhaStr = somarDias(hojeStr, 1);
+    const dia = diaSemana(dataStr);
+    const feriado = ehFeriado(dataStr);
+    const nomeDiaStr = nomeDia(dia) + (feriado ? ' (feriado)' : '');
+
+    const temKit = temKitFesta();
+    const temKitOuSalgado = carrinhoTemKitOuSalgado();
+    const horaAtualMin = agora.getHours() * 60 + agora.getMinutes();
+    const limite16Min = 16 * 60;
+
+    if (temKitOuSalgado) {
+        const diaHoje = diaSemana(hojeStr);
+        const hojeEhFimSemana = (diaHoje === 0 || diaHoje === 6);
+        const destinoEhFimSemana = (dia === 0 || dia === 6);
+        if ( destinoEhFimSemana) {
+            return {
+                ok: false,
+                msg: 'Pedidos de Kit Festa e salgados não são aceitos no sábado e domingo para o mesmo fim de semana. Escolha uma data a partir da próxima semana.'
+            };
+        }
+    }
+
+    if (dia === 0 || dia === 6 || feriado) {
+        let diasAteSexta = (dia - 5 + 7) % 7;
+        if (diasAteSexta === 0) diasAteSexta = 7;
+        const sextaAnterior = somarDias(dataStr, -diasAteSexta);
+        if (hojeStr > sextaAnterior) {
+            return {
+                ok: false,
+                msg: 'Pedidos para ' + nomeDiaStr + ' devem ser feitos até a sexta-feira anterior às 16h. Escolha uma data posterior.'
+            };
+        }
+        if (hojeStr === sextaAnterior && horaAtualMin > limite16Min) {
+            return {
+                ok: false,
+                msg: 'Pedidos para ' + nomeDiaStr + ' devem ser feitos até a sexta-feira anterior às 16h. Escolha uma data posterior.'
+            };
+        }
+    }
+
+    if (dataStr === hojeStr) {
+        if (horaAtualMin > limite16Min) {
+            return { ok: false, msg: 'Pedidos para hoje devem ser feitos até às 16h00. Escolha outra data.' };
+        }
+        const [hh, mm] = horaStr.split(':').map(Number);
+        const minAntecedencia = temKit
+            ? REGRAS_HORARIOS.antecedenciaKitMin * 60
+            : REGRAS_HORARIOS.antecedenciaItensMin * 60;
+        if ((hh * 60 + mm) - horaAtualMin < minAntecedencia) {
+            const tipo = temKit ? 'Kit Festa (2h)' : 'itens (1h)';
+            return { ok: false, msg: 'Para pedidos no mesmo dia, o ' + tipo + ' exige antecedência mínima. Escolha um horário mais tarde ou outra data.' };
+        }
+    }
+
+    if (dataStr === amanhaStr) {
+        const [hh, mm] = horaStr.split(':').map(Number);
+        const inicioTxt = (horaAtualMin < limite16Min)
+            ? REGRAS_HORARIOS.proximoDiaAntes16
+            : REGRAS_HORARIOS.proximoDiaDepois16;
+        if ((hh * 60 + mm) < hhmmParaMin(inicioTxt)) {
+            return { ok: false, msg: 'Para pedidos no dia seguinte, o horário mínimo é ' + inicioTxt + '. Escolha um horário mais tarde.' };
+        }
+    }
+
+    if (dataStr > amanhaStr) {
+        const [hh, mm] = horaStr.split(':').map(Number);
+        if ((hh * 60 + mm) < hhmmParaMin(REGRAS_HORARIOS.demaisDiasInicio)) {
+            return { ok: false, msg: 'Para esta data, o horário mínimo é ' + REGRAS_HORARIOS.demaisDiasInicio + '. Escolha um horário mais tarde.' };
+        }
+    }
+
+    return validarJanelaHorario(tipoLogistica, dataStr, horaStr, nomeDiaStr);
+}
+
+/* ============================================================
+   5) TEXTO DE ORIENTAÇÃO NO CHECKOUT
+   ============================================================ */
+function atualizarHorarioInfo() {
+    const dataStr = document.getElementById('checkoutData').value;
+    const tipoLogistica = document.getElementById('checkoutLogistica').value;
+    const el = document.getElementById('horarioInfoTexto');
+    const horaInput = document.getElementById('checkoutHora');
+
+    if (!dataStr) {
+        el.textContent = 'Selecione a data para ver os horários disponíveis.';
+        if (horaInput) { horaInput.min = ''; horaInput.max = ''; }
+        return;
+    }
+
+    const dia = diaSemana(dataStr);
+    const feriado = ehFeriado(dataStr);
+    const nomeDiaStr = nomeDia(dia) + (feriado ? ' (feriado)' : '');
+    const janela = janelaHorario(tipoLogistica, dataStr);
+    const tipo = tipoLogistica === 'Retirada' ? 'Retirada' : 'Entrega';
+
+    if (horaInput) { horaInput.min = janela.inicio; horaInput.max = janela.fim; }
+
+    el.innerHTML = tipo + ' em <strong>' + nomeDiaStr + '</strong>: das <strong>' +
+        janela.inicio + '</strong> às <strong>' + janela.fim + '</strong>.<br>' +
+        (temKitFestaNoCarrinho()
+            ? 'Kit Festa / Festa na Caixa: mesmo dia até 16h · dia seguinte a partir das 08h (ou 10h se o pedido for feito após as 16h) · demais dias em qualquer horário · fim de semana desta semana somente até sexta às 16h.'
+            : 'Mesmo dia até 16h com 1h de antecedência · Próximo dia a partir das 08h (ou 10h se pedido após 16h) · Demais dias a partir das 08h.');
+}
+
+/* ============================================================
+   6) DIAGNÓSTICO — rode no console para conferir
+   ============================================================ */
+window.diagnosticoHorario = function () {
+    const d = document.getElementById('checkoutData').value;
+    const h = document.getElementById('checkoutHora').value;
+    const kit = temKitFestaNoCarrinho();
+    const itens = (typeof carrinho !== 'undefined' ? carrinho : []).map(i => i.nome);
+    const r = validarDataHoraPedido();
+    console.log('Kit detectado:', kit, '| Itens:', itens, '| Data:', d, h, '| Resultado:', r);
+    return r;
+};
     </script>
 </body>
 </html>

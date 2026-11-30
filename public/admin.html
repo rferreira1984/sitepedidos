@@ -672,7 +672,7 @@ if (imagensPedido.length > 0) {
                 // Endereço: entrega = cliente; retirada = loja
                 let endereco;
                 if (p.tipo_logistica === 'Retirada') {
-                    endereco = 'Salgados & Cia — Rua Espinelo, 123 - Esmeralda';
+                    endereco = 'Salgados & Cia — Rua Espinelo, 1169 - Esmeralda';
                 } else {
                     endereco = [p.endereco_rua || '', p.endereco_numero ? ', ' + p.endereco_numero : '', p.endereco_bairro ? ' - ' + p.endereco_bairro : '', p.endereco_cep ? ' - CEP: ' + p.endereco_cep : ''].join('');
                     if (!endereco.trim()) endereco = '-';
@@ -1067,9 +1067,9 @@ function htmlItensTexto(items) {
             html += '.info { font-size: 15px; line-height: 1.5;font-weight: bold }';
             html += '.itemPai { font-size: 16px; font-weight: bold; padding: 4px 0 2px 0; border-bottom: 1px solid #000; margin-top: 6px; word-break: break-word; }';
             html += '.area { font-size: 16px; font-weight: bold; font-style: italic; text-align: center; color: #000; padding: 2px 0; margin: 4px 0 2px 0; }';
-html += '.item { display: flex; align-items: flex-start; padding: 2px 0; font-size: 15px; font-weight: bold; }';
-html += '.item .qtd { flex: 0 0 auto; min-width: 26px; white-space: nowrap; }';
-html += '.item .desc { flex: 1; padding-right: 4px; word-break: break-word; text-align: left; }';
+           html += '.item { display: flex; align-items: flex-start; padding: 2px 0; font-size: 15px; font-weight: bold; }';
+            html += '.item .qtd { flex: 0 0 auto; min-width: 26px; white-space: nowrap; }';
+            html += '.item .desc { flex: 1; padding-right: 4px; word-break: break-word; text-align: left; }';
             html += '.obsItem { font-size: 15px;font-weight: bold; font-style: italic; padding: 1px 0 1px 8px; word-break: break-word; }';
             html += '.obs { font-size: 15px;font-weight: bold; margin-top: 4px; }';
             html += '.rodape { text-align: center; font-size: 10px; margin-top: 8px; }';
@@ -1225,7 +1225,7 @@ html += '.item .desc { flex: 1; padding-right: 4px; word-break: break-word; text
 
             var endereco;
             if (p.tipo_logistica === 'Retirada') {
-                endereco = 'Salgados & Cia - Rua Espinelo, 123 - Esmeralda';
+                endereco = 'Salgados & Cia - Rua Espinelo, 1169 - Esmeralda';
             } else {
                 endereco = [
                     p.endereco_rua || '',
@@ -1254,17 +1254,17 @@ html += '.item .desc { flex: 1; padding-right: 4px; word-break: break-word; text
             html += 'body { font-family: "Courier New", monospace; width: 74mm; margin: 0 0 0 2mm; font-size: 12px; color: #000; }';
             html += '.centro { text-align: center; }';
             html += '.loja { font-size: 15px; font-weight: bold; letter-spacing: 1px; }';
-            html += '.subtitulo { font-size: 12px; font-weight: bold; margin-top: 2px; }';
+            html += '.subtitulo { font-size: 15px; font-weight: bold; margin-top: 2px; }';
             html += '.numero { font-size: 16px; font-weight: bold; margin: 2px 0; }';
             html += '.linha { border-top: 1px dashed #000; margin: 4px 0; }';
-            html += '.info { font-size: 11px; line-height: 1.5; }';
+            html += '.info { font-size: 15px; font-weight: bold; line-height: 1.5; }';
             html += '.area { font-size: 16px; font-weight: bold; text-align: center; font-style: italic; color: #000; padding: 2px 0; margin: 4px 0 2px 0; }';
             html += '.itemPai { font-size: 12px; font-weight: bold; padding: 4px 0 2px 0; border-bottom: 1px solid #000; margin-top: 6px; word-break: break-word; }';
             html += '.item { display: flex; justify-content: space-between; padding: 2px 0; font-size: 12px; }';
-            html += '.item .desc { flex: 1; padding-right: 4px; word-break: break-word; }';
+            html += '.item .desc { flex: 1; font-weight: bold;padding-right: 4px; word-break: break-word; }';
             html += '.item .qtd { font-weight: bold; white-space: nowrap; }';
-            html += '.totais { margin-top: 6px; font-size: 14px; }';
-            html += '.totais .linhaTotal { display: flex; justify-content: space-between; padding: 2px 0; }';
+            html += '.totais { margin-top: 6px; font-weight: bold; font-size: 14px; }';
+            html += '.totais .linhaTotal { display: flex;font-weight: bold;  justify-content: space-between; padding: 2px 0; }';
             html += '.totais .total { font-size: 14px; font-weight: bold; border-top: 1px solid #000; margin-top: 3px; padding-top: 3px; }';
             html += '.obsItem { font-size: 15px;font-weight: bold; font-style: italic; padding: 1px 0 1px 8px; word-break: break-word; }'
             html += '.obs { font-size: 11px; margin-top: 4px; }';
@@ -1281,10 +1281,10 @@ html += '.item .desc { flex: 1; padding-right: 4px; word-break: break-word; text
             html += '<div>Tel:' + (p.telefone || '-') + '</div>';
             html += '<div>Endereço:' + endereco + '</div>';
             html += '<div>Pagamento:' + (p.forma_pagamento || '-') + ' (' + statusPag + ')</div>';
-            if (geral) {
-                html += '<div>Pedido:' + dataPedido + '</div>';
-                html += '<div>Status:' + (p.status || '-') + '</div>';
-            }
+            //if (geral) {
+               // html += '<div>Pedido:' + dataPedido + '</div>';
+               // html += '<div>Status:' + (p.status || '-') + '</div>';
+            //}
             html += '</div>';
             html += '<div class="linha"></div>';
 
@@ -1298,7 +1298,7 @@ html += '.item .desc { flex: 1; padding-right: 4px; word-break: break-word; text
 } else {
                 itens.forEach(function (i) {
                     var labelItem = i.label || '';
-                    var linhaItem = String(i.product_id || '') + ' - ' + (i.product_name || 'Item');
+                    var linhaItem =(i.product_name || 'Item');
                     
                     html += '<div class="itemPai">' + linhaItem + '</div>';
 
@@ -1309,20 +1309,21 @@ html += '.item .desc { flex: 1; padding-right: 4px; word-break: break-word; text
                             if (!grupos[area]) grupos[area] = [];
                             grupos[area].push({
                                 desc: c.product_name || 'Item',
-                                qtd: fmtQtd(c.quantidade) + 'un'
+                                qtd: fmtQtd(c.quantidade)
                             });
                         });
                         Object.keys(grupos).sort().forEach(function (area) {
                             html += '<div class="area">' + area + '</div>';
                             grupos[area].forEach(function (it) {
-                                html += '<div class="item"><span class="desc">' + it.desc + '</span><span class="qtd">' + it.qtd + '</span></div>';
+                               //html += +'<div  class="item"><span class="desc">' + it.desc + '</span><span class="qtd">' + it.qtd + '</span></div>';
+                                html += '<div  class="item"><span class="qtd">' + it.qtd + ' - '+'</span><span class="desc"> ' + it.desc + '</span></div>';
                             });
                         });
                     } else {
                         var areaSimples = (i.local_producao || 'GERAL').trim().toUpperCase() || 'GERAL';
-                        var qtd = i.quantidade_kg ? fmtQtd(i.quantidade_kg) + 'kg' : fmtQtd(i.quantidade) + 'un';
+                        var qtd = i.quantidade_kg ? fmtQtd(i.quantidade_kg) + 'kg' : fmtQtd(i.quantidade);
                         html += '<div class="area">' + areaSimples + '</div>';
-                        html += '<div class="item"><span class="desc">' + (i.product_name || 'Item') + (labelItem ? ' (' + labelItem + ')' : '') + '</span><span class="qtd">' + qtd + '</span></div>';
+                        html += '<div class="item"><span class="qtd">' + qtd + ' - '+'</span><span class="desc"> ' + (i.product_name || 'Item') + '</span></div>';
                     }
                     if (i.observacao) {
                      html += '<div class="linha"></div>';
