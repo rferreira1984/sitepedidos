@@ -4143,6 +4143,215 @@ window.diagnosticoHorario = function () {
     console.log('Kit detectado:', kit, '| Itens:', itens, '| Data:', d, h, '| Resultado:', r);
     return r;
 };
+
+/* ============================================================
+   FÉRIAS COLETIVAS — aviso no cabeçalho, bloqueio de datas
+   e aviso no checkout
+   ============================================================ */
+(function () {
+    'use strict';
+
+    var FERIAS_INICIO = '2026-12-19';
+    var FERIAS_FIM    = '2027-01-03';
+    var RETORNO_ISO   = '2027-01-04';
+
+    function fmtBR(iso) {
+        var p = String(iso || '').split('-');
+        return p.length === 3 ? p[2] + '/' + p[1] + '/' + p[0] : iso;
+    }
+
+    var INICIO_TXT = fmtBR(FERIAS_INICIO);
+    var FIM_TXT = fmtBR(FERIAS_FIM);
+    var RETORNO_TXT = fmtBR(RETORNO_ISO);
+
+    function hojeISO() {
+        try { if (typeof hojeLocalStr === 'function') return hojeLocalStr(); } catch (e) {}
+        return new Intl.DateTimeFormat('en-CA', {
+            timeZone: 'America/Sao_Paulo',
+            year: 'numeric', month: '2-digit', day: '2-digit'
+        }).format(new Date());
+    }
+
+    function noPeriodo(dataISO) {
+        return !!dataISO && dataISO >= FERIAS_INICIO && dataISO <= FERIAS_FIM;
+    }
+
+    function emFeriasAgora() {
+        var h = hojeISO();
+        return h >= FERIAS_INICIO && h <= FERIAS_FIM;
+    }
+
+    /* ---------- estilos ---------- */
+    var st = document.createElement('style');
+    st.id = 'css-aviso-ferias';
+    st.textContent = [
+        '#avisoFerias{flex:1 1 100%;width:100%;margin-top:10px;background:#fff7ed;border:1px solid #fdba74;color:#9a3412;border-radius:10px;padding:10px 14px;font-size:12.5px;line-height:1.55;display:flex;align-items:flex-start;gap:8px;}',
+        '#avisoFerias.atual{background:#fef2f2;border-color:#fecaca;color:#991b1b;}',
+        '#avisoFerias strong{color:#7c2d12;}',
+        '#avisoFerias.atual strong{color:#991b1b;}',
+        '.aviso-ferias-checkout{background:#fef2f2;border:1px solid #fecaca;color:#991b1b;border-radius:10px;padding:10px 12px;font-size:12px;line-height:1.5;margin-bottom:14px;}',
+        '.aviso-ferias-checkout strong{color:#991b1b;}',
+        '@media (max-width:600px){#avisoFerias{font-size:11.5px;padding:9px 11px;}}'
+    ].join('\n');
+    document.head.appendChild(st);
+
+    /* ---------- banner no cabeçalho ---------- */
+    function montarBanner() {
+        var header = document.querySelector('header.header-cliente');
+        if (!header) return;
+        var container = header.querySelector('.container') || header;
+        var el = document.getElementById('avisoFerias');
+        if (!el) {
+            el = document.createElement('div');
+            el.id = 'avisoFerias';
+            container.appendChild(el);
+        }
+        if (emFeriasAgora()) {
+            el.className = 'atual';
+            el.innerHTML =
+                '<span>🎉</span><span><strong>Estamos em férias coletivas</strong> de <strong>' + INICIO_TXT +
+                ' a ' + FIM_TXT + '</strong>. Não há entregas nem retiradas nesse período.</span>';
+        } else {
+            el.className = '';
+            el.innerHTML =
+                '<span>📅</span><span><strong>Férias coletivas:</strong> de <strong> ' + INICIO_TXT + ' a ' + FIM_TXT +
+                '</strong>. Não haverá entregas nem retiradas nesse período.</span>';
+        }
+        ajustarNav();
+    }
+
+    /* mantém o menu de categorias logo abaixo do cabeçalho */
+    function ajustarNav() {
+        var header = document.querySelector('header.header-cliente');
+        var nav = document.getElementById('categoriasNav');
+        if (header && nav) nav.style.top = header.offsetHeight + 'px';
+    }
+    window.addEventListener('resize', ajustarNav);
+
+    /* ---------- aviso dentro do checkout, após a loggedBox ---------- */
+function montarAvisoCheckout() {
+    var form = document.getElementById('checkoutForm');
+    if (!form) return;
+
+    var box = document.getElementById('avisoFeriasCheckout');
+    if (!box) {
+        box = document.createElement('div');
+        box.id = 'avisoFeriasCheckout';
+    }
+    box.className = 'aviso-ferias-checkout';
+
+    var loggedBox = document.getElementById('loggedBox');
+
+    if (loggedBox && loggedBox.parentNode && form.contains(loggedBox)) {
+        // insere (ou move) logo depois da loggedBox
+        if (loggedBox.nextElementSibling !== box) {
+            loggedBox.insertAdjacentElement('afterend', box);
+        }
+    } else if (box.parentNode !== form) {
+        // fallback: se a loggedBox não existir, mantém no início do form
+        form.insertBefore(box, form.firstChild);
+    }
+
+    box.innerHTML = '🎉 <strong>Férias coletivas:</strong> não há entregas nem retiradas de ' +
+        INICIO_TXT + ' a ' + FIM_TXT ;
+}
+
+    /* ---------- bloqueio da data ---------- */
+    function avisarBloqueio() {
+        if (typeof mostrarToast === 'function') {
+            mostrarToast(
+                'Data indisponível: férias coletivas de ' + INICIO_TXT + ' a ' + FIM_TXT +
+                '. Escolha uma data a partir de ' + RETORNO_TXT + '.',
+                'error'
+            );
+        }
+    }
+
+    function limparDataBloqueada() {
+        var inp = document.getElementById('checkoutData');
+        if (!inp || !inp.value) return false;
+        if (noPeriodo(inp.value)) {
+            inp.value = '';
+            avisarBloqueio();
+            if (typeof atualizarHorarioInfo === 'function') atualizarHorarioInfo();
+            return true;
+        }
+        return false;
+    }
+
+    ['change', 'input', 'blur'].forEach(function (ev) {
+        document.addEventListener(ev, function (e) {
+            if (e.target && e.target.id === 'checkoutData') {
+                setTimeout(limparDataBloqueada, 0);
+            }
+        }, true);
+    });
+
+    /* ---------- bloqueio da confirmação ---------- */
+    document.addEventListener('click', function (e) {
+        var btn = e.target.closest ? e.target.closest('button, a') : null;
+        if (!btn) return;
+        var txt = (btn.textContent || '').trim();
+        var confirma = /confirmar\s+pedido/i.test(txt)
+            || /confirmar\s+via\s+c[oó]digo/i.test(txt)
+            || /entrar\s+para\s+pedir/i.test(txt);
+        if (!confirma) return;
+        var inp = document.getElementById('checkoutData');
+        if (inp && noPeriodo(inp.value)) {
+            e.preventDefault();
+            e.stopPropagation();
+            inp.value = '';
+            avisarBloqueio();
+        }
+    }, true);
+
+    /* ---------- data mínima durante as férias ---------- */
+    function ajustarMinimo() {
+        var inp = document.getElementById('checkoutData');
+        if (!inp) return;
+        if (emFeriasAgora()) inp.min = RETORNO_ISO;
+    }
+
+    /* ---------- gatilhos ao abrir o checkout ---------- */
+    function aoAbrirCheckout() {
+        montarAvisoCheckout();
+        ajustarMinimo();
+        limparDataBloqueada();
+    }
+
+    var overlay = document.getElementById('checkoutOverlay');
+    if (overlay) {
+        new MutationObserver(function () {
+            if (overlay.classList.contains('active')) {
+                setTimeout(aoAbrirCheckout, 0);
+                setTimeout(aoAbrirCheckout, 250);
+            }
+        }).observe(overlay, { attributes: true, attributeFilter: ['class'] });
+    }
+    if (typeof window.abrirCheckout === 'function') {
+        var _abrir = window.abrirCheckout;
+        window.abrirCheckout = function () {
+            var r = _abrir.apply(this, arguments);
+            setTimeout(aoAbrirCheckout, 0);
+            setTimeout(aoAbrirCheckout, 250);
+            return r;
+        };
+    }
+
+    /* ---------- início ---------- */
+    function iniciar() {
+        montarBanner();
+        montarAvisoCheckout();
+        ajustarMinimo();
+    }
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', iniciar);
+    } else {
+        iniciar();
+    }
+    setTimeout(iniciar, 800);
+    setTimeout(iniciar, 2000);
+})();
     </script>
 </body>
 </html>
