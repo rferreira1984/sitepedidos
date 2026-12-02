@@ -174,25 +174,25 @@ const FRETE_GRATIS_ACIMA = parseFloat(process.env.FRETE_GRATIS_ACIMA || '0');
    // ===== REGRAS DE HORÁRIOS (backend) =====
 const REGRAS_HORARIOS = {
     pedidoMesmoDiaLimite: '16:00',
-    antecedenciaKitMin: 2,
     antecedenciaItensMin: 1,
-    // Regra 2: pedido para o dia seguinte feito antes das 16h → a partir das 08h
-    //          pedido para o dia seguinte feito depois das 16h → a partir das 10h
     proximoDiaAntes16: '08:00',
     proximoDiaDepois16: '10:00',
-    // Regra 2: demais dias posteriores → sempre a partir das 08h
-    demaisDiasInicio: '08:00',
     retirada: {
         segSexta: { inicio: '07:00', fim: '19:00' },
-        sabado: { inicio: '07:00', fim: '19:00' },
+        sabado:   { inicio: '07:00', fim: '19:00' },
         domingoFeriado: { inicio: '08:30', fim: '14:30' }
     },
     entrega: {
         segSexta: { inicio: '08:30', fim: '18:00' },
-        sabado: { inicio: '08:30', fim: '16:00' },
+        sabado:   { inicio: '08:30', fim: '16:00' },
         domingoFeriado: { inicio: '08:30', fim: '14:30' }
     }
 };
+
+// ===== FÉRIAS COLETIVAS (idêntico ao index.html) =====
+const FERIAS_INICIO = '2026-12-19';
+const FERIAS_FIM    = '2027-01-03';
+const FERIAS_RETORNO = '2027-01-04';
 
 const FERIADOS_FIXOS = ['01-01', '04-21', '05-01', '09-07', '10-12', '11-02', '11-15', '12-25'];
 
@@ -200,174 +200,202 @@ function ehFeriado(dataStr) {
     const mmdd = String(dataStr).substring(5, 10);
     return FERIADOS_FIXOS.includes(mmdd);
 }
-
 function diaSemana(dataStr) {
     const d = new Date(String(dataStr) + 'T12:00:00');
     return d.getDay();
 }
-
-// Data de hoje no fuso de Brasília (evita erro de fuso do toISOString)
 function hojeLocalStr() {
-    const agora = new Date();
     const fmt = new Intl.DateTimeFormat('en-CA', {
         timeZone: 'America/Sao_Paulo',
         year: 'numeric', month: '2-digit', day: '2-digit'
     });
-    return fmt.format(agora);
+    return fmt.format(new Date());
 }
-
 function somarDias(dataStr, dias) {
     const d = new Date(String(dataStr) + 'T12:00:00');
     d.setDate(d.getDate() + dias);
     return d.toISOString().substring(0, 10);
 }
-
-// Detecta se o pedido contém Kit Festa / Festa na Caixa
-function ehItemKit(nome) {
-    return /kit|festa\s*na\s*caixa/i.test(String(nome || ''));
+function hhmmParaMin(txt) {
+    const p = String(txt || '0:0').split(':');
+    return (parseInt(p[0], 10) || 0) * 60 + (parseInt(p[1], 10) || 0);
+}
+function nomeDiaSemana(dia) {
+    return ['Domingo','Segunda-feira','Terça-feira','Quarta-feira',
+            'Quinta-feira','Sexta-feira','Sábado'][dia];
 }
 
-// Detecta se o pedido contém salgados (para a Regra 4)
-function ehItemSalgado(nome) {
-    return /salgad|cento|centena|frito|assad|coxinha|risole|esfiha|kibe|empadinha|pastelzinho|enroladinho|bolinha/i
-        .test(String(nome || ''));
+function estaEmFerias(dataStr) {
+    if (!dataStr) return false;
+    return dataStr >= FERIAS_INICIO && dataStr <= FERIAS_FIM;
 }
 
-function pedidoTemKitOuSalgado(itens) {
-    if (!Array.isArray(itens)) return false;
-    return itens.some(i => ehItemKit(i.nome) || ehItemSalgado(i.nome));
+// ===== DETECÇÃO DE KIT FESTA / FESTA NA CAIXA =====
+const RX_KIT_FESTA = /kit\s*festa|festa\s*na\s*caixa/i;
+
+async function pedidoTemKitFesta(itens) {
+    if (!Array.isArray(itens) || itens.length === 0) return false;
+
+    // 1) pelo texto do item enviado pelo front
+    const porTexto = itens.some(i => RX_KIT_FESTA.test(
+        [i.nome, i.label, i.descricao].filter(Boolean).join(' ')
+    ));
+    if (porTexto) return true;
+
+    // 2) pela categoria do produto no banco (cobre nome fora do padrão)
+    const ids = itens
+        .map(i => parseInt(i.product_id))
+        .filter(n => !isNaN(n));
+    if (ids.length === 0) return false;
+
+    try {
+        const r = await pool.query(
+            `SELECT 1
+               FROM s_products p
+               JOIN s_categories c ON c.id = p.category_id
+              WHERE p.id = ANY($1::int[])
+                AND (p.category_id = 7
+                     OR c.name ILIKE '%kit%'
+                     OR c.name ILIKE '%festa na caixa%')
+              LIMIT 1`,
+            [ids]
+        );
+        return r.rows.length > 0;
+    } catch (e) {
+        return false;
+    }
 }
 
+// ===== JANELA DE ENTREGA / RETIRADA =====
 function janelaHorario(tipoLogistica, dataStr) {
     const dia = diaSemana(dataStr);
     const feriado = ehFeriado(dataStr);
-    const regras = tipoLogistica === 'Retirada' ? REGRAS_HORARIOS.retirada : REGRAS_HORARIOS.entrega;
+    const regras = String(tipoLogistica).toLowerCase().includes('retirada')
+        ? REGRAS_HORARIOS.retirada
+        : REGRAS_HORARIOS.entrega;
     if (feriado || dia === 0) return regras.domingoFeriado;
     if (dia === 6) return regras.sabado;
     return regras.segSexta;
 }
 
-function validarRegrasPedido(dataEntrega, horaEntrega, tipoLogistica, itens) {
+function validarJanela(tipoLogistica, dataStr, horaStr) {
+    const janela = janelaHorario(tipoLogistica, dataStr);
+    const horaMin = hhmmParaMin(horaStr);
+    if (horaMin < hhmmParaMin(janela.inicio) || horaMin > hhmmParaMin(janela.fim)) {
+        const tipo = String(tipoLogistica).toLowerCase().includes('retirada')
+            ? 'retirada' : 'entrega';
+        return {
+            ok: false,
+            msg: 'Horário de ' + tipo + ' fora da janela permitida (' +
+                 janela.inicio + ' às ' + janela.fim + ').'
+        };
+    }
+    return { ok: true };
+}
+
+// ===== REGRAS DO KIT FESTA / FESTA NA CAIXA =====
+// Semana considerada: segunda a domingo
+function validarRegrasKitFesta(dataStr, horaStr, tipoLogistica) {
+    const LIMITE_16 = 16 * 60;
+    const agora = new Date();
+    const hojeStr = hojeLocalStr();
+    const amanhaStr = somarDias(hojeStr, 1);
+    const horaAtualMin = agora.getHours() * 60 + agora.getMinutes();
+
+    const dowHoje = diaSemana(hojeStr);
+    const segundaAtual = somarDias(hojeStr, -((dowHoje + 6) % 7));
+    const sextaAtual = somarDias(segundaAtual, 4);
+    const sabadoAtual = somarDias(segundaAtual, 5);
+    const domingoAtual = somarDias(segundaAtual, 6);
+
+    // (1) Fim de semana DESTA semana → pedido até sexta às 16h
+    if (dataStr === sabadoAtual || dataStr === domingoAtual) {
+        const prazoOk = (hojeStr < sextaAtual) ||
+                        (hojeStr === sextaAtual && horaAtualMin <= LIMITE_16);
+        if (!prazoOk) {
+            return {
+                ok: false,
+                msg: 'Para o fim de semana desta semana, o pedido de Kit Festa / Festa na Caixa deve ser feito até sexta-feira às 16h. Escolha uma data a partir da próxima semana.'
+            };
+        }
+        return validarJanela(tipoLogistica, dataStr, horaStr);
+    }
+
+    // (2) Mesmo dia → pedido até às 16h
+    if (dataStr === hojeStr) {
+        if (horaAtualMin > LIMITE_16) {
+            return {
+                ok: false,
+                msg: 'Para o mesmo dia, o pedido de Kit Festa / Festa na Caixa deve ser feito até às 16h. Escolha outra data.'
+            };
+        }
+        return validarJanela(tipoLogistica, dataStr, horaStr);
+    }
+
+    // (3) Dia seguinte → 08h (pedido até 16h) ou 10h (pedido após 16h)
+    if (dataStr === amanhaStr) {
+        const inicioTxt = (horaAtualMin < LIMITE_16) ? '08:00' : '10:00';
+        if (hhmmParaMin(horaStr) < hhmmParaMin(inicioTxt)) {
+            return {
+                ok: false,
+                msg: 'Para entrega no dia seguinte, o horário mínimo é ' + inicioTxt + '. Escolha um horário mais tarde.'
+            };
+        }
+        return validarJanela(tipoLogistica, dataStr, horaStr);
+    }
+
+    // (4) Demais dias, incluindo fins de semana futuros → qualquer horário de pedido
+    return validarJanela(tipoLogistica, dataStr, horaStr);
+}
+
+// ===== VALIDAÇÃO PRINCIPAL =====
+async function validarRegrasPedido(dataEntrega, horaEntrega, tipoLogistica, itens) {
     if (!dataEntrega || !horaEntrega) {
         return { ok: false, msg: 'Data e horário são obrigatórios' };
     }
 
     const agora = new Date();
-    const hojeStr = hojeLocalStr();
-    const amanhaStr = somarDias(hojeStr, 1);
-    const dia = diaSemana(dataEntrega);
-    const feriado = ehFeriado(dataEntrega);
     const dataPedido = new Date(dataEntrega + 'T' + horaEntrega + ':00');
-
     if (dataPedido < agora) {
         return { ok: false, msg: 'A data/horário escolhida já passou.' };
     }
 
-    const temKit = Array.isArray(itens) && itens.some(i => ehItemKit(i.nome));
-    const temKitOuSalgado = pedidoTemKitOuSalgado(itens);
+    // Férias coletivas — bloqueia nos dois canais
+    if (estaEmFerias(dataEntrega)) {
+        return {
+            ok: false,
+            msg: 'Não há entregas nem retiradas entre ' +
+                 FERIAS_INICIO.split('-').reverse().join('/') + ' e ' +
+                 FERIAS_FIM.split('-').reverse().join('/') +
+                 ' (férias coletivas). Escolha uma data a partir de ' +
+                 FERIAS_RETORNO.split('-').reverse().join('/') + '.'
+        };
+    }
+
+    // Kit Festa / Festa na Caixa → regras próprias
+    if (await pedidoTemKitFesta(itens)) {
+        return validarRegrasKitFesta(dataEntrega, horaEntrega, tipoLogistica);
+    }
+
+    // Demais itens → apenas mesmo dia (16h + 1h) e janela do dia
+    const hojeStr = hojeLocalStr();
     const horaAtualMin = agora.getHours() * 60 + agora.getMinutes();
     const limite16Min = 16 * 60;
 
-    // ===== REGRA 4: sábado/domingo não recebem kit/salgados para o MESMO fim de semana =====
-    if (temKitOuSalgado) {
-        const diaHoje = diaSemana(hojeStr);
-        const hojeEhFimSemana = (diaHoje === 0 || diaHoje === 6);
-        const destinoEhFimSemana = (dia === 0 || dia === 6);
-
-        if (hojeEhFimSemana && destinoEhFimSemana) {
-            // Sábado → domingo do mesmo fim de semana está bloqueado
-            // Domingo → sábado já passou (bloqueado pela validação de data)
-            return {
-                ok: false,
-                msg: 'Pedidos de Kit Festa e salgados não são aceitos no sábado e domingo para o mesmo fim de semana. Escolha uma data a partir da próxima semana.'
-            };
-        }
-    }
-
-    // ===== REGRA 3: sábado/domingo/feriado → pedido até sexta anterior às 16h =====
-    if (dia === 0 || dia === 6 || feriado) {
-        // Encontra a sexta-feira imediatamente anterior à data de entrega
-        let diasAteSexta = (dia - 5 + 7) % 7;
-        if (diasAteSexta === 0) diasAteSexta = 7; // se a entrega é sexta, a referência é a própria sexta
-        const sextaAnterior = somarDias(dataEntrega, -diasAteSexta);
-
-        // Data de hoje precisa ser <= sexta anterior
-        if (hojeStr > sextaAnterior) {
-            return {
-                ok: false,
-                msg: 'Pedidos para sábado, domingo ou feriado devem ser feitos até a sexta-feira anterior às 16h. Escolha uma data posterior.'
-            };
-        }
-        // Se hoje É a sexta anterior, o pedido precisa ser feito antes das 16h
-        if (hojeStr === sextaAnterior && horaAtualMin > limite16Min) {
-            return {
-                ok: false,
-                msg: 'Pedidos para sábado, domingo ou feriado devem ser feitos até a sexta-feira anterior às 16h. Escolha uma data posterior.'
-            };
-        }
-    }
-
-    // ===== REGRA 1: mesmo dia → até 16h + antecedência de 2h (kit) / 1h (demais) =====
     if (dataEntrega === hojeStr) {
         if (horaAtualMin > limite16Min) {
             return { ok: false, msg: 'Pedidos para hoje devem ser feitos até às 16h00. Escolha outra data.' };
         }
-        const minAntecedencia = temKit
-            ? REGRAS_HORARIOS.antecedenciaKitMin * 60
-            : REGRAS_HORARIOS.antecedenciaItensMin * 60;
-        const [hh, mm] = String(horaEntrega).split(':').map(Number);
-        const horaPedidoMin = hh * 60 + mm;
-        if (horaPedidoMin - horaAtualMin < minAntecedencia) {
-            const tipo = temKit ? 'Kit Festa (2h)' : 'itens (1h)';
-            return { ok: false, msg: 'Para pedidos no mesmo dia, o ' + tipo + ' exige antecedência mínima.' };
-        }
-    }
-
-    // ===== REGRA 2: dia seguinte → 08h se pedido antes das 16h, 10h se depois =====
-    if (dataEntrega === amanhaStr) {
-        const [hh, mm] = String(horaEntrega).split(':').map(Number);
-        const horaPedidoMin = hh * 60 + mm;
-        const inicioMin = horaAtualMin < limite16Min
-            ? parseInt(REGRAS_HORARIOS.proximoDiaAntes16.split(':')[0]) * 60
-            : parseInt(REGRAS_HORARIOS.proximoDiaDepois16.split(':')[0]) * 60;
-        if (horaPedidoMin < inicioMin) {
-            const inicioTxt = horaAtualMin < limite16Min
-                ? REGRAS_HORARIOS.proximoDiaAntes16
-                : REGRAS_HORARIOS.proximoDiaDepois16;
+        const minAntecedencia = REGRAS_HORARIOS.antecedenciaItensMin * 60;
+        if (hhmmParaMin(horaEntrega) - horaAtualMin < minAntecedencia) {
             return {
                 ok: false,
-                msg: 'Para pedidos no dia seguinte, o horário mínimo é ' + inicioTxt + '. Escolha um horário mais tarde.'
+                msg: 'Para pedidos no mesmo dia, o itens (1h) exige antecedência mínima. Escolha um horário mais tarde ou outra data.'
             };
         }
     }
 
-    // ===== REGRA 2: demais dias posteriores → a partir das 08h =====
-    if (dataEntrega > amanhaStr) {
-        const [hh, mm] = String(horaEntrega).split(':').map(Number);
-        const horaPedidoMin = hh * 60 + mm;
-        const inicioMin = parseInt(REGRAS_HORARIOS.demaisDiasInicio.split(':')[0]) * 60;
-        if (horaPedidoMin < inicioMin) {
-            return {
-                ok: false,
-                msg: 'Para esta data, o horário mínimo é ' + REGRAS_HORARIOS.demaisDiasInicio + '. Escolha um horário mais tarde.'
-            };
-        }
-    }
-
-    // ===== Janela de retirada/entrega =====
-    const janela = janelaHorario(tipoLogistica, dataEntrega);
-    const [hIni, mIni] = janela.inicio.split(':').map(Number);
-    const [hFim, mFim] = janela.fim.split(':').map(Number);
-    const [hh, mm] = String(horaEntrega).split(':').map(Number);
-    const horaMin = hh * 60 + mm;
-    const iniMin = hIni * 60 + mIni;
-    const fimMin = hFim * 60 + mFim;
-    if (horaMin < iniMin || horaMin > fimMin) {
-        const tipo = tipoLogistica === 'Retirada' ? 'retirada' : 'entrega';
-        return { ok: false, msg: 'Horário de ' + tipo + ' fora da janela permitida (' + janela.inicio + ' às ' + janela.fim + ').' };
-    }
-
-    return { ok: true };
+    return validarJanela(tipoLogistica, dataEntrega, horaEntrega);
 }
     // ===== PASTA DE UPLOADS (imagens de decoração) =====
     const UPLOAD_DIR = path.join(__dirname, 'public', 'uploads');
@@ -605,7 +633,9 @@ res.json({
             if (horaEntrega && String(horaEntrega).includes('T')) horaEntrega = String(horaEntrega).substring(11, 16);
             if (horaEntrega && horaEntrega.length > 5) horaEntrega = horaEntrega.substring(0, 5);
             // VALIDAÇÃO DAS REGRAS DE HORÁRIO
-            const validacao = validarRegrasPedido(dataEntrega, horaEntrega, tipo_logistica || 'Entrega', itens);
+            const validacao = await validarRegrasPedido(
+                dataEntrega, horaEntrega, tipo_logistica || 'Entrega', itens
+            );
             if (!validacao.ok) {
                 return res.status(400).json({ success: false, message: validacao.msg });
             }
@@ -1201,6 +1231,7 @@ async function calcularCustoEntrega(endereco, subtotal) {
                 COUNT(*) FILTER (WHERE status='Saiu Para Entrega')::int AS saiu_para_entrega,
                 COUNT(*) FILTER (WHERE status='Entregue')::int AS entregues,
                 COUNT(*) FILTER (WHERE status='Finalizado')::int AS finalizados,
+                COUNT(*) FILTER (WHERE status='Confirmado')::int AS confirmados,
                 COUNT(*) FILTER (WHERE status='Cancelado')::int AS cancelados FROM s_pedidos`);
             res.json({ success: true, data: result.rows, pagination: { page, limit, total, totalPages: Math.ceil(total / limit) }, stats: stats.rows[0] });
         } catch (err) {

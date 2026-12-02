@@ -233,10 +233,11 @@
                     <div class="stat-card"><div class="stat-icon icon-total"><i class="fas fa-shopping-cart"></i></div><div class="stat-info"><span class="stat-label">Total</span><span class="stat-value" id="statTotal">0</span></div></div>
                     <div class="stat-card"><div class="stat-icon icon-pending"><i class="fas fa-clock"></i></div><div class="stat-info"><span class="stat-label">Pendentes</span><span class="stat-value" id="statPendentes">0</span></div></div>
                     <div class="stat-card"><div class="stat-icon icon-payment"><i class="fas fa-credit-card"></i></div><div class="stat-info"><span class="stat-label">Aguardando Pagamento</span><span class="stat-value" id="statAguardandoPagamento">0</span></div></div>
+                    <div class="stat-card"><div class="stat-icon icon-confirmed"><i class="fas fa-check"></i></div><div class="stat-info"><span class="stat-label">Confirmados</span><span class="stat-value" id="statConfirmados">0</span></div></div>
                     <div class="stat-card"><div class="stat-icon icon-production"><i class="fas fa-cogs"></i></div><div class="stat-info"><span class="stat-label">Em Produção</span><span class="stat-value" id="statProducao">0</span></div></div>
-                    <div class="stat-card"><div class="stat-icon icon-ready"><i class="fas fa-box-open"></i></div><div class="stat-info"><span class="stat-label">Pedido Pronto</span><span class="stat-value" id="statPedidoPronto">0</span></div></div>
+                    <!-- <div class="stat-card"><div class="stat-icon icon-ready"><i class="fas fa-box-open"></i></div><div class="stat-info"><span class="stat-label">Pedido Pronto</span><span class="stat-value" id="statPedidoPronto">0</span></div></div>
                     <div class="stat-card"><div class="stat-icon icon-pickup"><i class="fas fa-store"></i></div><div class="stat-info"><span class="stat-label">Aguardando Retirada</span><span class="stat-value" id="statAguardandoRetirada">0</span></div></div>
-                    <div class="stat-card"><div class="stat-icon icon-out"><i class="fas fa-truck"></i></div><div class="stat-info"><span class="stat-label">Saiu Para Entrega</span><span class="stat-value" id="statSaiuEntrega">0</span></div></div>
+                    <div class="stat-card"><div class="stat-icon icon-out"><i class="fas fa-truck"></i></div><div class="stat-info"><span class="stat-label">Saiu Para Entrega</span><span class="stat-value" id="statSaiuEntrega">0</span></div></div> -->
                     <div class="stat-card"><div class="stat-icon icon-delivered"><i class="fas fa-check-circle"></i></div><div class="stat-info"><span class="stat-label">Entregues</span><span class="stat-value" id="statEntregues">0</span></div></div>
                     <div class="stat-card"><div class="stat-icon icon-finalized"><i class="fas fa-flag-checkered"></i></div><div class="stat-info"><span class="stat-label">Finalizados</span><span class="stat-value" id="statFinalizados">0</span></div></div>
                     <div class="stat-card"><div class="stat-icon icon-canceled"><i class="fas fa-times-circle"></i></div><div class="stat-info"><span class="stat-label">Cancelados</span><span class="stat-value" id="statCancelados">0</span></div></div>
@@ -3184,6 +3185,803 @@ function htmlItensTexto(items) {
     }
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', iniciar);
     else iniciar();
+})();
+/* ============================================================
+   PEDIDOS POR DIA — v2
+   1) carrega mostrando de hoje em diante
+   2) calendário 30% maior
+   3) filtro por intervalo de datas
+   4) badge de pagamento em todas as tabelas
+   ============================================================ */
+(function () {
+    'use strict';
+    if (window.__pedidosPorDiaV2Ativo) return;
+    window.__pedidosPorDiaV2Ativo = true;
+
+    var TODOS = '__todos__';
+    var LIMITE_PAGINA = 100;
+    var MAX_PAGINAS = 50;
+
+    var MODO = { FUTUROS: 'futuros', TODOS_DIAS: 'todos', DIA: 'dia', INTERVALO: 'intervalo' };
+
+    var modoFiltro = MODO.FUTUROS;
+    var diaSelecionado = TODOS;
+    var intervaloDe = '';
+    var intervaloAte = '';
+    var campoData = 'data_entrega';
+    var mesVisivel = null;
+    var dados = [];
+    var carregando = false;
+
+    var CORES_PAG = {
+        'Pago Total': '#16a34a',
+        'Pago Parcialmente': '#f59e0b',
+        'Receber na Entrega': '#6366f1',
+        'Não Pago': '#6b7280'
+    };
+
+    /* ---------------- utilidades ---------------- */
+    function esc(s) {
+        return String(s == null ? '' : s)
+            .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    }
+    function iso(v) {
+        var m = String(v || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+        return m ? m[1] + '-' + m[2] + '-' + m[3] : '';
+    }
+    function hojeISO() {
+        try {
+            return new Intl.DateTimeFormat('en-CA', {
+                timeZone: 'America/Sao_Paulo',
+                year: 'numeric', month: '2-digit', day: '2-digit'
+            }).format(new Date());
+        } catch (e) {
+            return new Date().toISOString().substring(0, 10);
+        }
+    }
+    function br(isoStr) {
+        if (!isoStr || isoStr === 'sem-data') return 'Sem data';
+        var p = isoStr.split('-');
+        return p[2] + '/' + p[1] + '/' + p[0];
+    }
+    function nomeDia(isoStr) {
+        var nomes = ['Domingo', 'Segunda-feira', 'Terça-feira', 'Quarta-feira',
+                     'Quinta-feira', 'Sexta-feira', 'Sábado'];
+        var d = new Date(isoStr + 'T12:00:00');
+        return isNaN(d.getTime()) ? '' : nomes[d.getDay()];
+    }
+    function moeda(v) {
+        return 'R$ ' + (parseFloat(v) || 0).toFixed(2).replace('.', ',');
+    }
+
+    /* ---------------- estilos ---------------- */
+    var st = document.createElement('style');
+    st.id = 'css-pedidos-por-dia-v2';
+    st.textContent = [
+        '#tabPedidos .table-container{display:none !important;}',
+
+        '.pd-toolbar{display:flex;gap:18px;flex-wrap:wrap;align-items:flex-start;margin-bottom:18px;}',
+
+        /* calendário 30% maior */
+        '.pd-calendario{background:#1e1e36;border:1px solid #2a2a4a;border-radius:20px;padding:18px;width:416px;flex-shrink:0;}',
+        '.pd-cal-topo{display:flex;justify-content:space-between;align-items:center;margin-bottom:13px;}',
+        '.pd-cal-mes{font-size:18px;font-weight:700;color:#fff;}',
+        '.pd-cal-nav{background:#2a2a4a;border:none;color:#c4b5fd;width:39px;height:39px;border-radius:10px;cursor:pointer;font-size:18px;}',
+        '.pd-cal-nav:hover{background:#3a3a5a;}',
+        '.pd-cal-grade{display:grid;grid-template-columns:repeat(7,1fr);gap:5px;}',
+        '.pd-cal-sem{font-size:13px;text-align:center;color:#6b7280;text-transform:uppercase;padding-bottom:5px;}',
+        '.pd-cal-dia{position:relative;height:47px;border-radius:10px;border:1px solid transparent;background:#16162a;color:#e2e8f0;font-size:17px;cursor:pointer;display:flex;align-items:center;justify-content:center;}',
+        '.pd-cal-dia:hover{border-color:#7c3aed;}',
+        '.pd-cal-dia.fora{opacity:.28;cursor:default;}',
+        '.pd-cal-dia.com-pedidos{background:rgba(124,58,237,0.18);color:#fff;font-weight:700;}',
+        '.pd-cal-dia.passado{opacity:.55;}',
+        '.pd-cal-dia.passado.com-pedidos{background:rgba(124,58,237,0.10);color:#c4b5fd;}',
+        '.pd-cal-dia.ativo{border-color:#7c3aed;background:#7c3aed;color:#fff;font-weight:800;opacity:1;}',
+        '.pd-cal-dia .pd-bolinha{position:absolute;bottom:3px;left:50%;transform:translateX(-50%);font-size:12px;color:#a3e635;font-weight:700;}',
+        '.pd-cal-dia.ativo .pd-bolinha{color:#fff;}',
+        '.pd-cal-legenda{display:flex;gap:14px;flex-wrap:wrap;margin-top:12px;font-size:11px;color:#6b7280;}',
+        '.pd-cal-legenda span{display:flex;align-items:center;gap:5px;}',
+        '.pd-cal-legenda i{width:10px;height:10px;border-radius:3px;display:inline-block;font-style:normal;}',
+
+        '.pd-opcoes{display:flex;flex-direction:column;gap:14px;flex:1;min-width:260px;}',
+        '.pd-campo label{display:block;font-size:11px;color:#9ca3af;text-transform:uppercase;letter-spacing:.5px;margin-bottom:6px;}',
+        '.pd-campo select{padding:10px 12px;background:#1e1e36;border:1px solid #2a2a4a;border-radius:10px;color:#fff;font-size:14px;width:100%;max-width:340px;}',
+        '.pd-intervalo{display:flex;align-items:center;gap:8px;flex-wrap:wrap;}',
+        '.pd-intervalo input{padding:9px 11px;background:#1e1e36;border:1px solid #2a2a4a;border-radius:10px;color:#fff;font-size:13px;}',
+        '.pd-intervalo input:focus{border-color:#7c3aed;outline:none;}',
+        '.pd-intervalo span{font-size:12px;color:#6b7280;}',
+        '.pd-acoes{display:flex;gap:8px;flex-wrap:wrap;}',
+        '.pd-btn{padding:9px 16px;background:#2a2a4a;border:1px solid #3a3a5a;border-radius:10px;color:#e2e8f0;font-size:13px;cursor:pointer;}',
+        '.pd-btn:hover{border-color:#7c3aed;color:#a78bfa;}',
+        '.pd-btn.principal{background:#7c3aed;border-color:#7c3aed;color:#fff;font-weight:600;}',
+
+        '.pd-resumo{display:flex;gap:10px;flex-wrap:wrap;align-items:center;background:#1e1e36;border:1px solid #2a2a4a;border-radius:12px;padding:11px 16px;margin-bottom:18px;font-size:13px;color:#9ca3af;}',
+        '.pd-resumo strong{color:#fff;}',
+        '.pd-resumo .pd-tag{background:#2a2a4a;color:#c4b5fd;padding:3px 10px;border-radius:20px;font-size:11px;font-weight:600;}',
+
+        '.dia-bloco{background:#1e1e36;border:1px solid #2a2a4a;border-radius:16px;margin-bottom:20px;overflow:hidden;}',
+        '.dia-bloco.hoje{border-color:#7c3aed;}',
+        '.dia-cabecalho{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;padding:14px 20px;background:#2a2a4a;border-bottom:1px solid #3a3a5a;}',
+        '.dia-nome{font-size:15px;font-weight:800;color:#fff;}',
+        '.dia-nome small{display:block;font-size:11px;font-weight:500;color:#a78bfa;text-transform:uppercase;letter-spacing:.5px;}',
+        '.dia-resumo{font-size:13px;color:#9ca3af;}',
+        '.dia-resumo strong{color:#a3e635;font-weight:800;}',
+        '.dia-tabela-wrap{overflow-x:auto;}',
+        '.pd-vazio{text-align:center;padding:40px;color:#6b7280;background:#1e1e36;border:1px solid #2a2a4a;border-radius:16px;line-height:1.7;}',
+        '.pd-vazio button{margin-top:14px;}',
+        '.pd-erro{text-align:center;padding:30px;color:#f87171;}',
+
+        '@media (max-width:900px){.pd-calendario{width:100%;}}'
+    ].join('\n');
+    document.head.appendChild(st);
+
+    /* ---------------- estrutura ---------------- */
+    function montarEstrutura() {
+        var filtro = document.querySelector('#tabPedidos .filter-bar');
+        if (!filtro) return;
+        if (document.getElementById('pdDias')) return;
+
+        var wrap = document.createElement('div');
+        wrap.innerHTML =
+            '<div class="pd-toolbar">' +
+                '<div class="pd-calendario" id="pdCalendario"></div>' +
+                '<div class="pd-opcoes">' +
+                    '<div class="pd-campo">' +
+                        '<label>Agrupar por</label>' +
+                        '<select id="pdCampoData">' +
+                            '<option value="data_entrega">Data de entrega / retirada</option>' +
+                            '<option value="data_criacao">Data do pedido</option>' +
+                        '</select>' +
+                    '</div>' +
+                    '<div class="pd-campo">' +
+                        '<label>Intervalo de datas</label>' +
+                        '<div class="pd-intervalo">' +
+                            '<input type="date" id="pdDe">' +
+                            '<span>até</span>' +
+                            '<input type="date" id="pdAte">' +
+                        '</div>' +
+                    '</div>' +
+                    '<div class="pd-acoes">' +
+                        '<button type="button" class="pd-btn principal" id="pdBtnFuturos">A partir de hoje</button>' +
+                        '<button type="button" class="pd-btn" id="pdBtnTodos">Todos os dias</button>' +
+                        '<button type="button" class="pd-btn" id="pdBtnHoje">Hoje</button>' +
+                        '<button type="button" class="pd-btn" id="pdBtnLimpar">Limpar filtros</button>' +
+                        '<button type="button" class="pd-btn" id="pdBtnAtualizar">Atualizar</button>' +
+                    '</div>' +
+                '</div>' +
+            '</div>' +
+            '<div class="pd-resumo" id="pdResumo"></div>' +
+            '<div id="pdDias"></div>';
+
+        filtro.parentNode.insertBefore(wrap, filtro.nextSibling);
+
+        document.getElementById('pdCampoData').onchange = function () {
+            campoData = this.value;
+            if (modoFiltro === MODO.DIA) {
+                modoFiltro = MODO.FUTUROS;
+                diaSelecionado = TODOS;
+            }
+            renderTudo();
+        };
+
+        document.getElementById('pdBtnFuturos').onclick = function () {
+            modoFiltro = MODO.FUTUROS;
+            diaSelecionado = TODOS;
+            renderTudo();
+        };
+        document.getElementById('pdBtnTodos').onclick = function () {
+            modoFiltro = MODO.TODOS_DIAS;
+            diaSelecionado = TODOS;
+            renderTudo();
+        };
+        document.getElementById('pdBtnHoje').onclick = function () {
+            var h = hojeISO();
+            modoFiltro = MODO.DIA;
+            diaSelecionado = h;
+            mesVisivel = new Date(h + 'T12:00:00');
+            renderTudo();
+        };
+        document.getElementById('pdBtnLimpar').onclick = function () {
+            modoFiltro = MODO.FUTUROS;
+            diaSelecionado = TODOS;
+            intervaloDe = '';
+            intervaloAte = '';
+            document.getElementById('pdDe').value = '';
+            document.getElementById('pdAte').value = '';
+            renderTudo();
+        };
+        document.getElementById('pdBtnAtualizar').onclick = function () {
+            window.carregarPedidos(1);
+        };
+
+        function aplicarIntervalo() {
+            var de = document.getElementById('pdDe').value;
+            var ate = document.getElementById('pdAte').value;
+
+            if (de && ate && de > ate) {
+                if (typeof mostrarToast === 'function') {
+                    mostrarToast('A data inicial não pode ser maior que a final.', 'error');
+                }
+                return;
+            }
+            intervaloDe = de;
+            intervaloAte = ate;
+
+            if (de || ate) {
+                modoFiltro = MODO.INTERVALO;
+                diaSelecionado = TODOS;
+                var ref = de || ate;
+                mesVisivel = new Date(ref + 'T12:00:00');
+            } else {
+                modoFiltro = MODO.FUTUROS;
+            }
+            renderTudo();
+        }
+
+        document.getElementById('pdDe').onchange = aplicarIntervalo;
+        document.getElementById('pdAte').onchange = aplicarIntervalo;
+
+        document.getElementById('pdCalendario').addEventListener('click', function (e) {
+            var nav = e.target.closest('[data-nav]');
+            if (nav) {
+                var passo = parseInt(nav.getAttribute('data-nav'), 10);
+                mesVisivel = new Date(mesVisivel.getFullYear(), mesVisivel.getMonth() + passo, 1);
+                renderCalendario();
+                return;
+            }
+            var cel = e.target.closest('[data-dia]');
+            if (!cel) return;
+            var d = cel.getAttribute('data-dia');
+
+            if (modoFiltro === MODO.DIA && diaSelecionado === d) {
+                modoFiltro = MODO.FUTUROS;
+                diaSelecionado = TODOS;
+            } else {
+                modoFiltro = MODO.DIA;
+                diaSelecionado = d;
+                var dt = new Date(d + 'T12:00:00');
+                if (!isNaN(dt.getTime())) mesVisivel = new Date(dt.getFullYear(), dt.getMonth(), 1);
+            }
+            renderTudo();
+        });
+    }
+
+    /* ---------------- agrupamento e filtro ---------------- */
+    function chaveDia(p) {
+        var d = iso(p[campoData]);
+        if (!d && campoData === 'data_entrega') d = iso(p.data_criacao);
+        return d || 'sem-data';
+    }
+    function agrupar(lista) {
+        var mapa = {};
+        lista.forEach(function (p) {
+            var k = chaveDia(p);
+            if (!mapa[k]) mapa[k] = [];
+            mapa[k].push(p);
+        });
+        Object.keys(mapa).forEach(function (k) {
+            mapa[k].sort(function (a, b) {
+                var ha = String(a.hora_entrega || '');
+                var hb = String(b.hora_entrega || '');
+                if (ha !== hb) return ha < hb ? -1 : 1;
+                return (parseInt(a.id) || 0) - (parseInt(b.id) || 0);
+            });
+        });
+        return mapa;
+    }
+    function contagemPorDia() {
+        var mapa = agrupar(dados);
+        var cont = {};
+        Object.keys(mapa).forEach(function (k) { cont[k] = mapa[k].length; });
+        return cont;
+    }
+
+    function passaFiltro(chave) {
+        if (chave === 'sem-data') return modoFiltro === MODO.TODOS_DIAS;
+
+        if (modoFiltro === MODO.TODOS_DIAS) return true;
+        if (modoFiltro === MODO.DIA) return chave === diaSelecionado;
+
+        if (modoFiltro === MODO.INTERVALO) {
+            if (intervaloDe && chave < intervaloDe) return false;
+            if (intervaloAte && chave > intervaloAte) return false;
+            return true;
+        }
+
+        // padrão: de hoje em diante
+        return chave >= hojeISO();
+    }
+
+    /* ---------------- calendário ---------------- */
+    function renderCalendario() {
+        var box = document.getElementById('pdCalendario');
+        if (!box) return;
+
+        if (!mesVisivel) mesVisivel = new Date();
+        var ano = mesVisivel.getFullYear();
+        var mes = mesVisivel.getMonth();
+        var meses = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho',
+                     'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'];
+        var cont = contagemPorDia();
+        var hoje = hojeISO();
+
+        var primeiro = new Date(ano, mes, 1);
+        var inicio = new Date(ano, mes, 1 - primeiro.getDay());
+
+        var html = '<div class="pd-cal-topo">' +
+            '<button type="button" class="pd-cal-nav" data-nav="-1">‹</button>' +
+            '<span class="pd-cal-mes">' + meses[mes] + ' ' + ano + '</span>' +
+            '<button type="button" class="pd-cal-nav" data-nav="1">›</button>' +
+            '</div><div class="pd-cal-grade">';
+
+        ['D', 'S', 'T', 'Q', 'Q', 'S', 'S'].forEach(function (d) {
+            html += '<div class="pd-cal-sem">' + d + '</div>';
+        });
+
+        for (var i = 0; i < 42; i++) {
+            var d = new Date(inicio.getFullYear(), inicio.getMonth(), inicio.getDate() + i);
+            var chave = d.getFullYear() + '-' +
+                String(d.getMonth() + 1).padStart(2, '0') + '-' +
+                String(d.getDate()).padStart(2, '0');
+            var fora = (d.getMonth() !== mes);
+            var qtd = cont[chave] || 0;
+            var passado = chave < hoje;
+
+            var cls = 'pd-cal-dia' +
+                (fora ? ' fora' : '') +
+                (qtd > 0 ? ' com-pedidos' : '') +
+                (passado ? ' passado' : '') +
+                (chave === diaSelecionado ? ' ativo' : '');
+
+            html += '<button type="button" class="' + cls + '" data-dia="' + chave + '" title="' +
+                br(chave) + (qtd > 0 ? ' — ' + qtd + (qtd === 1 ? ' pedido' : ' pedidos') : '') + '">' +
+                d.getDate() +
+                (qtd > 0 ? '<span class="pd-bolinha">' + qtd + '</span>' : '') +
+                '</button>';
+        }
+        html += '</div>';
+
+        html += '<div class="pd-cal-legenda">' +
+            '<span><i style="background:#7c3aed;"></i> dia selecionado</span>' +
+            '<span><i style="background:rgba(124,58,237,.35);"></i> com pedidos</span>' +
+            '<span><i style="background:#16162a;border:1px solid #2a2a4a;"></i> sem pedidos</span>' +
+            '</div>';
+
+        box.innerHTML = html;
+    }
+
+    /* ---------------- resumo do filtro ativo ---------------- */
+    function renderResumo(qtdDias, qtdPedidos, total) {
+        var box = document.getElementById('pdResumo');
+        if (!box) return;
+
+        var rotulo = '';
+        if (modoFiltro === MODO.FUTUROS) rotulo = 'A partir de hoje (' + br(hojeISO()) + ')';
+        else if (modoFiltro === MODO.TODOS_DIAS) rotulo = 'Todos os dias';
+        else if (modoFiltro === MODO.DIA) rotulo = br(diaSelecionado) + ' — ' + nomeDia(diaSelecionado);
+        else {
+            rotulo = (intervaloDe ? br(intervaloDe) : 'início') +
+                     ' até ' + (intervaloAte ? br(intervaloAte) : 'hoje em diante');
+        }
+
+        box.innerHTML =
+            '<span class="pd-tag">' + esc(rotulo) + '</span>' +
+            '<span><strong>' + qtdDias + '</strong> ' + (qtdDias === 1 ? 'dia' : 'dias') + '</span>' +
+            '<span><strong>' + qtdPedidos + '</strong> ' + (qtdPedidos === 1 ? 'pedido' : 'pedidos') + '</span>' +
+            '<span>Total: <strong>' + moeda(total) + '</strong></span>';
+    }
+
+    /* ---------------- tabelas por dia ---------------- */
+    function badgePagamento(p) {
+        var sp = p.status_pagamento || 'Não Pago';
+        var cor = CORES_PAG[sp] || '#6b7280';
+        var pago = parseFloat(p.valor_pago || 0);
+        var saldo = Math.max(parseFloat(p.valor_total || 0) - pago, 0);
+        var titulo = 'Pago: ' + moeda(pago) + ' | Saldo: ' + moeda(saldo);
+        return '<div class="badge-status-pag" title="' + esc(titulo) + '" ' +
+            'style="display:inline-block;margin-top:3px;padding:2px 8px;border-radius:10px;' +
+            'font-size:11px;color:#fff;background:' + cor + ';">' + esc(sp) + '</div>';
+    }
+
+    function linhaHTML(p) {
+        var sc = typeof badgeStatus === 'function' ? badgeStatus(p.status) : 'finalizado';
+        var origem = typeof badgeSistema === 'function' ? badgeSistema(p.sistema) : '-';
+        return '<tr>' +
+            '<td><strong>#' + String(p.id).padStart(3, '0') + '</strong></td>' +
+            '<td>' + (p.data_criacao ? new Date(p.data_criacao).toLocaleDateString('pt-BR') : '-') + '</td>' +
+            '<td>' + origem + '</td>' +
+            '<td>' + esc(p.nome_cliente || '-') + '</td>' +
+            '<td>' + esc(p.telefone || '-') + '</td>' +
+            '<td style="max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="' + esc(p.items || '') + '">' + esc(p.items || '-') + '</td>' +
+            '<td><strong>' + moeda(p.valor_total) + '</strong></td>' +
+            '<td>' + esc(p.forma_pagamento || '-') + badgePagamento(p) + '</td>' +
+            '<td>' + esc(p.tipo_logistica || '-') + '</td>' +
+            '<td>' + esc(p.hora_entrega || '-') + '</td>' +
+            '<td><span class="status-badge ' + sc + '">' + esc(p.status) + '</span></td>' +
+            '<td><button class="btn-action" onclick="abrirDetalhes(' + p.id + ')" title="Ver detalhes">' +
+                '<i class="fas fa-eye"></i></button></td>' +
+            '</tr>';
+    }
+
+    function blocoDia(chave, lista) {
+        var total = lista.reduce(function (s, p) { return s + (parseFloat(p.valor_total) || 0); }, 0);
+        var ehHoje = (chave === hojeISO());
+        var titulo = chave === 'sem-data'
+            ? 'Sem data definida'
+            : nomeDia(chave) + ', ' + br(chave);
+        var sub = chave === 'sem-data' ? '' : '<small>' + (ehHoje ? 'hoje · ' : '') + br(chave) + '</small>';
+
+        return '<section class="dia-bloco' + (ehHoje ? ' hoje' : '') + '">' +
+            '<div class="dia-cabecalho">' +
+                '<div class="dia-nome">' + esc(titulo) + sub + '</div>' +
+                '<div class="dia-resumo">' + lista.length +
+                    (lista.length === 1 ? ' pedido' : ' pedidos') +
+                    ' · <strong>' + moeda(total) + '</strong></div>' +
+            '</div>' +
+            '<div class="dia-tabela-wrap">' +
+                '<table class="orders-table">' +
+                    '<thead><tr>' +
+                        '<th>ID</th><th>Data Pedido</th><th>Origem</th><th>Cliente</th>' +
+                        '<th>Telefone</th><th>Produtos</th><th>Valor</th><th>Pagamento</th>' +
+                        '<th>Logística</th><th>Hora</th><th>Status</th><th>Ações</th>' +
+                    '</tr></thead>' +
+                    '<tbody>' + lista.map(linhaHTML).join('') + '</tbody>' +
+                '</table>' +
+            '</div>' +
+        '</section>';
+    }
+
+    function renderDias() {
+        var box = document.getElementById('pdDias');
+        if (!box) return;
+
+        var mapa = agrupar(dados);
+        var chaves = Object.keys(mapa).filter(passaFiltro).sort(function (a, b) {
+            if (a === 'sem-data') return 1;
+            if (b === 'sem-data') return -1;
+            return a < b ? -1 : 1;
+        });
+
+        var pedidosVisiveis = 0;
+        var totalVisivel = 0;
+        chaves.forEach(function (k) {
+            mapa[k].forEach(function (p) {
+                pedidosVisiveis++;
+                totalVisivel += parseFloat(p.valor_total) || 0;
+            });
+        });
+        renderResumo(chaves.length, pedidosVisiveis, totalVisivel);
+
+        if (!chaves.length) {
+            var dica = '';
+            if (modoFiltro === MODO.FUTUROS) {
+                dica = '<br>Nenhum pedido a partir de hoje. Escolha um dia anterior no calendário ' +
+                       'ou clique em <strong>Todos os dias</strong>.';
+            }
+            box.innerHTML = '<div class="pd-vazio">Nenhum pedido encontrado para este filtro.' + dica + '</div>';
+            return;
+        }
+
+        box.innerHTML = chaves.map(function (k) {
+            return blocoDia(k, mapa[k]);
+        }).join('');
+    }
+
+    function renderTudo() {
+        renderCalendario();
+        renderDias();
+        marcarBotoes();
+    }
+
+    function marcarBotoes() {
+        var pares = [
+            ['pdBtnFuturos', MODO.FUTUROS],
+            ['pdBtnTodos', MODO.TODOS_DIAS],
+            ['pdBtnHoje', MODO.DIA]
+        ];
+        pares.forEach(function (par) {
+            var el = document.getElementById(par[0]);
+            if (!el) return;
+            var ativo = (modoFiltro === par[1]);
+            if (par[1] === MODO.DIA && diaSelecionado !== hojeISO()) ativo = false;
+            el.className = 'pd-btn' + (ativo ? ' principal' : '');
+        });
+    }
+
+    /* ---------------- estatísticas ---------------- */
+    function aplicarStats(stats) {
+        if (!stats) return;
+        var mapa = {
+            statTotal: stats.total,
+            statPendentes: stats.pendentes,
+            statAguardandoPagamento: stats.aguardando_pagamento,
+            statConfirmados: stats.confirmados,
+            statProducao: stats.em_producao,
+            statPedidoPronto: stats.pedido_pronto,
+            statAguardandoRetirada: stats.aguardando_retirada,
+            statSaiuEntrega: stats.saiu_para_entrega,
+            statEntregues: stats.entregues,
+            statFinalizados: stats.finalizados,
+            statCancelados: stats.cancelados
+        };
+        Object.keys(mapa).forEach(function (id) {
+            var el = document.getElementById(id);
+            if (el && mapa[id] != null) el.textContent = mapa[id];
+        });
+    }
+    function atualizarRodape(qtd) {
+        var info = document.getElementById('paginationInfo');
+        if (info) info.textContent = qtd + (qtd === 1 ? ' pedido carregado' : ' pedidos carregados');
+        var prev = document.getElementById('prevPage');
+        var next = document.getElementById('nextPage');
+        if (prev) prev.disabled = true;
+        if (next) next.disabled = true;
+    }
+
+    /* ---------------- carga ---------------- */
+    async function carregarTudo() {
+        var search = document.getElementById('searchInput').value;
+        var status = document.getElementById('statusFilter').value;
+
+        var acumulado = [];
+        var stats = null;
+        var page = 1, totalPages = 1;
+
+        do {
+            var url = '/pedidos?page=' + page + '&limit=' + LIMITE_PAGINA;
+            if (search) url += '&search=' + encodeURIComponent(search);
+            if (status) url += '&status=' + encodeURIComponent(status);
+
+            var json = await apiFetch(url);
+            if (json.stats) stats = json.stats;
+            if (json.data && json.data.length) acumulado = acumulado.concat(json.data);
+            totalPages = (json.pagination && json.pagination.totalPages) || 1;
+            page++;
+        } while (page <= totalPages && page <= MAX_PAGINAS);
+
+        return { pedidos: acumulado, stats: stats };
+    }
+
+    window.carregarPedidos = async function () {
+        if (carregando) return;
+        carregando = true;
+
+        var box = document.getElementById('pdDias');
+        if (box) box.innerHTML = '<div class="pd-vazio">Carregando pedidos...</div>';
+
+        try {
+            var res = await carregarTudo();
+            dados = res.pedidos || [];
+            aplicarStats(res.stats);
+            atualizarRodape(dados.length);
+
+            if (!mesVisivel) {
+                mesVisivel = new Date();
+                var cont = contagemPorDia();
+                var mesAtual = hojeISO().substring(0, 7);
+                var temNoMes = Object.keys(cont).some(function (k) {
+                    return k !== 'sem-data' && k.substring(0, 7) === mesAtual;
+                });
+                if (!temNoMes) {
+                    var proxima = Object.keys(cont)
+                        .filter(function (k) { return k !== 'sem-data' && k >= hojeISO(); })
+                        .sort()[0];
+                    if (proxima) mesVisivel = new Date(proxima + 'T12:00:00');
+                }
+            }
+
+            renderTudo();
+        } catch (err) {
+            if (box) box.innerHTML = '<div class="pd-erro">Erro: ' + esc(err.message) + '</div>';
+        } finally {
+            carregando = false;
+        }
+    };
+
+    /* ---------------- início ---------------- */
+    function iniciar() {
+        montarEstrutura();
+        if (!mesVisivel) mesVisivel = new Date();
+        renderTudo();
+        if (localStorage.getItem('token')) window.carregarPedidos(1);
+    }
+
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', iniciar);
+    } else {
+        iniciar();
+    }
+    setTimeout(iniciar, 600);
+    setTimeout(iniciar, 1500);
+})();
+/* ============================================================
+   AJUSTES DO PAINEL — cards compactos + cores por dia
+   Colar no FINAL da <script> do admin.html
+   ============================================================ */
+(function () {
+    'use strict';
+    if (window.__ajustesPainelAtivo) return;
+    window.__ajustesPainelAtivo = true;
+
+    /* ================= ESTILOS ================= */
+    var st = document.createElement('style');
+    st.id = 'css-ajustes-painel';
+    st.textContent = [
+        /* ---- cards compactos ---- */
+        '#statsGrid{display:grid !important;grid-template-columns:repeat(8,minmax(0,1fr)) !important;gap:10px !important;margin-bottom:16px !important;}',
+        '#statsGrid > *{padding:10px 12px !important;border-radius:10px !important;min-height:0 !important;}',
+        '#statsGrid > * *{font-size:11px !important;line-height:1.25 !important;letter-spacing:0 !important;}',
+        '#statsGrid > * [id^="stat"]{font-size:22px !important;font-weight:800 !important;line-height:1.1 !important;margin-top:3px !important;}',
+        '#statsGrid > * [id^="stat"] *{font-size:22px !important;font-weight:800 !important;}',
+        '@media (max-width:1200px){#statsGrid{grid-template-columns:repeat(4,minmax(0,1fr)) !important;}}',
+        '@media (max-width:640px){#statsGrid{grid-template-columns:repeat(2,minmax(0,1fr)) !important;}}',
+
+        /* ---- cabeçalho do dia: HOJE (atenção máxima) ---- */
+        '.dia-bloco.dia-hoje{border-color:#dc2626 !important;box-shadow:0 0 0 1px rgba(220,38,38,.55) inset !important;}',
+        '.dia-bloco.dia-hoje .dia-cabecalho{background:linear-gradient(135deg,#dc2626,#7f1d1d) !important;border-bottom-color:#7f1d1d !important;}',
+        '.dia-bloco.dia-hoje .dia-cabecalho .dia-nome,',
+        '.dia-bloco.dia-hoje .dia-cabecalho .dia-nome small,',
+        '.dia-bloco.dia-hoje .dia-cabecalho .dia-resumo,',
+        '.dia-bloco.dia-hoje .dia-cabecalho .dia-resumo strong{color:#fff !important;}',
+
+        /* ---- cabeçalho do dia: AMANHÃ (atenção média) ---- */
+        '.dia-bloco.dia-amanha{border-color:#ca8a04 !important;box-shadow:0 0 0 1px rgba(202,138,4,.5) inset !important;}',
+        '.dia-bloco.dia-amanha .dia-cabecalho{background:linear-gradient(135deg,#facc15,#a16207) !important;border-bottom-color:#a16207 !important;}',
+        '.dia-bloco.dia-amanha .dia-cabecalho .dia-nome,',
+        '.dia-bloco.dia-amanha .dia-cabecalho .dia-nome small,',
+        '.dia-bloco.dia-amanha .dia-cabecalho .dia-resumo{color:#2b1c00 !important;}',
+        '.dia-bloco.dia-amanha .dia-cabecalho .dia-resumo strong{color:#7c2d12 !important;}',
+
+        /* ---- demais dias (sem atenção) ---- */
+        '.dia-bloco.dia-futuro{border-color:#166534 !important;}',
+        '.dia-bloco.dia-futuro .dia-cabecalho{background:linear-gradient(135deg,#15803d,#14532d) !important;border-bottom-color:#14532d !important;}',
+        '.dia-bloco.dia-futuro .dia-cabecalho .dia-nome,',
+        '.dia-bloco.dia-futuro .dia-cabecalho .dia-nome small,',
+        '.dia-bloco.dia-futuro .dia-cabecalho .dia-resumo{color:#eafff1 !important;}',
+        '.dia-bloco.dia-futuro .dia-cabecalho .dia-resumo strong{color:#bbf7d0 !important;}',
+
+        /* ---- sem data ---- */
+        '.dia-bloco.dia-semdata .dia-cabecalho{background:linear-gradient(135deg,#374151,#1f2937) !important;}'
+    ].join('\n');
+    document.head.appendChild(st);
+
+    /* ================= CARDS ================= */
+    var MANTER  = ['statTotal', 'statPendentes', 'statAguardandoPagamento', 'statProducao',
+                   'statEntregues', 'statFinalizados', 'statCancelados'];
+    var OCULTAR = ['statPedidoPronto', 'statAguardandoRetirada', 'statSaiuEntrega'];
+    var ORDEM   = ['statTotal', 'statPendentes', 'statAguardandoPagamento', 'statConfirmado',
+                   'statProducao', 'statEntregues', 'statFinalizados', 'statCancelados'];
+
+    function cardDo(id) {
+        var el = document.getElementById(id);
+        return el ? el.parentElement : null;
+    }
+
+    function criarCardConfirmado() {
+        if (document.getElementById('statConfirmado')) return;
+        var base = document.getElementById('statPendentes');
+        var grid = document.getElementById('statsGrid');
+        if (!base || !grid) return;
+
+        var modelCard = base.parentElement;
+        if (!modelCard) return;
+
+        var novo = modelCard.cloneNode(true);
+
+        // renomeia o elemento que guarda o valor
+        var valor = novo.querySelector('[id^="stat"]');
+        if (valor) valor.id = 'statConfirmado';
+
+        // troca o texto do rótulo "Pendentes" por "Confirmado"
+        Array.prototype.forEach.call(novo.querySelectorAll('*'), function (el) {
+            if (el.children.length === 0 && /^\s*Pendentes\s*$/i.test(el.textContent || '')) {
+                el.textContent = 'Confirmado';
+            }
+        });
+
+        var ref = cardDo('statAguardandoPagamento');
+        if (ref && ref.nextSibling) grid.insertBefore(novo, ref.nextSibling);
+        else grid.appendChild(novo);
+    }
+
+    function ajustarCards() {
+        //criarCardConfirmado();
+
+        OCULTAR.forEach(function (id) {
+            var c = cardDo(id);
+            if (c) c.style.setProperty('display', 'none', 'important');
+        });
+        MANTER.forEach(function (id) {
+            var c = cardDo(id);
+            if (c) c.style.removeProperty('display');
+        });
+
+        // reordena conforme a ordem desejada
+        var grid = document.getElementById('statsGrid');
+        if (!grid) return;
+        ORDEM.forEach(function (id) {
+            var c = cardDo(id);
+            if (c && c.parentElement === grid) grid.appendChild(c);
+        });
+    }
+
+    
+
+    
+
+    /* ================= CORES DOS DIAS ================= */
+    function hojeISO() {
+        try {
+            return new Intl.DateTimeFormat('en-CA', {
+                timeZone: 'America/Sao_Paulo',
+                year: 'numeric', month: '2-digit', day: '2-digit'
+            }).format(new Date());
+        } catch (e) {
+            return new Date().toISOString().substring(0, 10);
+        }
+    }
+    function somar1(iso) {
+        var d = new Date(iso + 'T12:00:00');
+        d.setDate(d.getDate() + 1);
+        return d.toISOString().substring(0, 10);
+    }
+    function brParaISO(txt) {
+        var m = String(txt || '').match(/(\d{2})\/(\d{2})\/(\d{4})/);
+        return m ? (m[3] + '-' + m[2] + '-' + m[1]) : '';
+    }
+
+    function decorarDias() {
+        var container = document.getElementById('pdDias');
+        if (!container) return;
+
+        var hoje = hojeISO();
+        var amanha = somar1(hoje);
+
+        Array.prototype.forEach.call(container.querySelectorAll('.dia-bloco'), function (bloco) {
+            bloco.classList.remove('dia-hoje', 'dia-amanha', 'dia-futuro', 'dia-semdata');
+
+            var small = bloco.querySelector('.dia-nome small');
+            var iso = brParaISO(small ? small.textContent : '');
+
+            if (!iso) {
+                bloco.classList.add('dia-semdata');
+                return;
+            }
+            if (iso === hoje) bloco.classList.add('dia-hoje');
+            else if (iso === amanha) bloco.classList.add('dia-amanha');
+            else bloco.classList.add('dia-futuro');
+        });
+    }
+
+    /* ================= ORQUESTRAÇÃO ================= */
+    var timerDias = null;
+    function agendarDias() {
+        if (timerDias) clearTimeout(timerDias);
+        timerDias = setTimeout(decorarDias, 30);
+    }
+
+    function iniciar() {
+        ajustarCards();
+
+        var container = document.getElementById('pdDias');
+        if (!container) return;
+
+        if (!container.dataset.obsCores) {
+            container.dataset.obsCores = '1';
+            new MutationObserver(function () { agendarDias(); })
+                .observe(container, { childList: true, subtree: true });
+        }
+        agendarDias();
+    }
+
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', iniciar);
+    } else {
+        iniciar();
+    }
+    setTimeout(iniciar, 500);
+    setTimeout(iniciar, 1500);
+    setTimeout(iniciar, 3000);
 })();
     </script>
 </body>

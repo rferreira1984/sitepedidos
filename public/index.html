@@ -1829,7 +1829,7 @@ function freteAindaValido() {
     (function () {
         if (!inputData) return;
         const diaHoje = diaSemana(hojeStr);
-        if (carrinhoTemKitOuSalgado() && (diaHoje === 0 || diaHoje === 6)) {
+        if (temKitFestaNoCarrinho() && (diaHoje === 0 || diaHoje === 6)) {
             inputData.min = somarDias(hojeStr, diasAteSextaOuSegunda(diaHoje));
         }
     })();
@@ -3897,17 +3897,21 @@ function itemEhKitFesta(item) {
     if (rx.test(String(item.nome || ''))) return true;
     if (rx.test(String(item.label || ''))) return true;
     if (rx.test(String(item.descricao || ''))) return true;
+
     let prod = null;
     try {
         prod = (typeof produtosData !== 'undefined' ? produtosData : [])
             .find(x => String(x.id) === String(item.id));
     } catch (e) { prod = null; }
+
     if (prod) {
-        if (rx.test(String(prod.categoria_nome || ''))) return true;
-        if (rx.test(String(prod.name || ''))) return true;
+        if (parseInt(prod.category_id) === 7) return true;
+        const alvo = String(prod.categoria_nome || '') + ' ' + String(prod.name || '');
+        if (/kit\s*festa|festa\s*na\s*caixa/i.test(alvo)) return true;
     }
     return false;
 }
+
 
 function temKitFestaNoCarrinho() {
     try {
@@ -4004,9 +4008,6 @@ function validarRegrasKitFesta(dataStr, horaStr, tipoLogistica) {
     return validarJanelaHorario(tipoLogistica, dataStr, horaStr, nomeDiaStr);
 }
 
-/* ============================================================
-   4) VALIDAÇÃO PRINCIPAL
-   ============================================================ */
 function validarDataHoraPedido() {
     const dataStr = document.getElementById('checkoutData').value;
     const horaStr = document.getElementById('checkoutHora').value;
@@ -4020,81 +4021,27 @@ function validarDataHoraPedido() {
         return { ok: false, msg: 'A data/horário escolhida já passou. Escolha uma data futura.' };
     }
 
-    // ===== KIT FESTA / FESTA NA CAIXA → regras novas =====
+    // ===== KIT FESTA / FESTA NA CAIXA → regras próprias =====
     if (temKitFestaNoCarrinho()) {
         return validarRegrasKitFesta(dataStr, horaStr, tipoLogistica);
     }
 
-    // ===== DEMAIS CATEGORIAS → regras atuais, sem alteração =====
+    // ===== DEMAIS ITENS → apenas janela de entrega/retirada e 1h no mesmo dia =====
     const hojeStr = hojeLocalStr();
-    const amanhaStr = somarDias(hojeStr, 1);
     const dia = diaSemana(dataStr);
     const feriado = ehFeriado(dataStr);
     const nomeDiaStr = nomeDia(dia) + (feriado ? ' (feriado)' : '');
-
-    const temKit = temKitFesta();
-    const temKitOuSalgado = carrinhoTemKitOuSalgado();
     const horaAtualMin = agora.getHours() * 60 + agora.getMinutes();
     const limite16Min = 16 * 60;
-
-    if (temKitOuSalgado) {
-        const diaHoje = diaSemana(hojeStr);
-        const hojeEhFimSemana = (diaHoje === 0 || diaHoje === 6);
-        const destinoEhFimSemana = (dia === 0 || dia === 6);
-        if ( destinoEhFimSemana) {
-            return {
-                ok: false,
-                msg: 'Pedidos de Kit Festa e salgados não são aceitos no sábado e domingo para o mesmo fim de semana. Escolha uma data a partir da próxima semana.'
-            };
-        }
-    }
-
-    if (dia === 0 || dia === 6 || feriado) {
-        let diasAteSexta = (dia - 5 + 7) % 7;
-        if (diasAteSexta === 0) diasAteSexta = 7;
-        const sextaAnterior = somarDias(dataStr, -diasAteSexta);
-        if (hojeStr > sextaAnterior) {
-            return {
-                ok: false,
-                msg: 'Pedidos para ' + nomeDiaStr + ' devem ser feitos até a sexta-feira anterior às 16h. Escolha uma data posterior.'
-            };
-        }
-        if (hojeStr === sextaAnterior && horaAtualMin > limite16Min) {
-            return {
-                ok: false,
-                msg: 'Pedidos para ' + nomeDiaStr + ' devem ser feitos até a sexta-feira anterior às 16h. Escolha uma data posterior.'
-            };
-        }
-    }
 
     if (dataStr === hojeStr) {
         if (horaAtualMin > limite16Min) {
             return { ok: false, msg: 'Pedidos para hoje devem ser feitos até às 16h00. Escolha outra data.' };
         }
         const [hh, mm] = horaStr.split(':').map(Number);
-        const minAntecedencia = temKit
-            ? REGRAS_HORARIOS.antecedenciaKitMin * 60
-            : REGRAS_HORARIOS.antecedenciaItensMin * 60;
+        const minAntecedencia = REGRAS_HORARIOS.antecedenciaItensMin * 60;
         if ((hh * 60 + mm) - horaAtualMin < minAntecedencia) {
-            const tipo = temKit ? 'Kit Festa (2h)' : 'itens (1h)';
-            return { ok: false, msg: 'Para pedidos no mesmo dia, o ' + tipo + ' exige antecedência mínima. Escolha um horário mais tarde ou outra data.' };
-        }
-    }
-
-    if (dataStr === amanhaStr) {
-        const [hh, mm] = horaStr.split(':').map(Number);
-        const inicioTxt = (horaAtualMin < limite16Min)
-            ? REGRAS_HORARIOS.proximoDiaAntes16
-            : REGRAS_HORARIOS.proximoDiaDepois16;
-        if ((hh * 60 + mm) < hhmmParaMin(inicioTxt)) {
-            return { ok: false, msg: 'Para pedidos no dia seguinte, o horário mínimo é ' + inicioTxt + '. Escolha um horário mais tarde.' };
-        }
-    }
-
-    if (dataStr > amanhaStr) {
-        const [hh, mm] = horaStr.split(':').map(Number);
-        if ((hh * 60 + mm) < hhmmParaMin(REGRAS_HORARIOS.demaisDiasInicio)) {
-            return { ok: false, msg: 'Para esta data, o horário mínimo é ' + REGRAS_HORARIOS.demaisDiasInicio + '. Escolha um horário mais tarde.' };
+            return { ok: false, msg: 'Para pedidos no mesmo dia, o itens (1h) exige antecedência mínima. Escolha um horário mais tarde ou outra data.' };
         }
     }
 
@@ -4128,7 +4075,7 @@ function atualizarHorarioInfo() {
         janela.inicio + '</strong> às <strong>' + janela.fim + '</strong>.<br>' +
         (temKitFestaNoCarrinho()
             ? 'Kit Festa / Festa na Caixa: mesmo dia até 16h · dia seguinte a partir das 08h (ou 10h se o pedido for feito após as 16h) · demais dias em qualquer horário · fim de semana desta semana somente até sexta às 16h.'
-            : 'Mesmo dia até 16h com 1h de antecedência · Próximo dia a partir das 08h (ou 10h se pedido após 16h) · Demais dias a partir das 08h.');
+            : 'Demais itens: no mesmo dia, pedido até 16h com 1h de antecedência · nos outros dias vale apenas o horário de entrega/retirada.');
 }
 
 /* ============================================================
