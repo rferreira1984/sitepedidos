@@ -829,15 +829,57 @@ function htmlItensTexto(items) {
         return (n % 1 === 0) ? String(n) : String(n).replace('.', ',');
     }
 
-    function imprimirCozinha() {
+        function imprimirCozinha() {
         try {
             var p = (typeof pedidoAtual !== 'undefined') ? pedidoAtual : (window.pedidoAtual || {});
             var itens = (typeof pedidoAtualItens !== 'undefined' && Array.isArray(pedidoAtualItens))
                 ? pedidoAtualItens : (window.pedidoAtualItens || []);
 
+            /* ---------- RESUMO DO BOLO ---------- */
+            function ehLinhaBolo(desc) {
+                return /^\s*bolo\b/i.test(String(desc || ''));
+            }
+
+            function saborDaLinha(desc) {
+                var nome = String(desc || '');
+                // "Bolo adicional (Brigadeiro)" → Brigadeiro
+                var mAd = nome.match(/bolo\s+adicional\s*\(([^)]+)\)/i);
+                if (mAd) return mAd[1].trim();
+                // "Bolo Brigadeiro" → Brigadeiro
+                var m = nome.match(/^\s*bolo\s+(.+)$/i);
+                if (m) return m[1].replace(/\s*\([^)]*kg[^)]*\)\s*$/i, '').trim();
+                return '';
+            }
+
+            function blocoEhBolo(bloco) {
+                if (!bloco || !bloco.linhas || bloco.linhas.length === 0) return false;
+                return bloco.linhas.every(function (l) { return ehLinhaBolo(l.desc); });
+            }
+
+            function resumoBolo(linhas) {
+                var totalKg = 0;
+                var sabores = [];
+                linhas.forEach(function (l) {
+                    totalKg += parseFloat(l.qtdNum) || 0;
+                    var s = saborDaLinha(l.desc);
+                    if (!s) return;
+                    var jaTem = sabores.some(function (x) {
+                        return x.toLowerCase() === s.toLowerCase();
+                    });
+                    if (!jaTem) sabores.push(s);
+                });
+                totalKg = Math.round(totalKg * 1000) / 1000;
+                if (totalKg <= 0) return '';
+                var txtKg = fmtQtdLocal(totalKg) + ' Kg';
+                var txtSab = sabores.length > 0 ? sabores.join(' / ') : 'Bolo';
+                return '<div class="item">'
+                    + '<span class="qtd">' + txtKg + '-</span>'
+                    + '<span class="desc">' + esc(txtSab) + '</span>'
+                    + '</div>';
+            }
+
             var dataEntrega = p.data_entrega ? new Date(p.data_entrega).toLocaleDateString('pt-BR') : '-';
             var horaEntrega = p.hora_entrega || '-';
-
             var html = '<html><head><title>Cozinha - Pedido #' + String(p.id || '').padStart(3, '0') + '</title>';
             html += '<style>';
             html += '@page { size: 80mm auto; margin: 3mm; }';
@@ -859,7 +901,6 @@ function htmlItensTexto(items) {
             html += '.rodape { text-align: center; font-size: 10px; margin-top: 8px; }';
             html += '@media print { .no-print { display: none; } }';
             html += '</style></head><body>';
-
             html += '<div class="centro loja">SALGADOS &amp; CIA</div>';
             html += '<div class="centro numero">Pedido: #' + String(p.id || '').padStart(3, '0') + '</div>';
             html += '<div class="centro subtitulo">' + (p.tipo_logistica || '-') + '</div>';
@@ -874,7 +915,6 @@ function htmlItensTexto(items) {
                 var htmlTexto = htmlItensTexto(p.items);
                 html += htmlTexto || '<div class="centro">--- SEM ITENS ---</div>';
             } else {
-                // area -> [ { pai, linhas:[{desc, qtdNum, qtdTexto}], obs } ]
                 var areas = {};
                 var ordem = [];
 
@@ -884,13 +924,11 @@ function htmlItensTexto(items) {
                     var obsItem = i.observacao || '';
 
                     if (i.composicao && i.composicao.length > 0) {
-                        var paiNome = paiBase ;///+ (labelItem ? ' - ' + labelItem : '');
-
+                        var paiNome = paiBase;
                         i.composicao.forEach(function (c) {
                             var area = (c.local_producao || i.local_producao || 'GERAL').trim().toUpperCase() || 'GERAL';
                             if (!areas[area]) { areas[area] = []; ordem.push(area); }
 
-                            // bloco do mesmo item pai dentro da área
                             var bloco = null;
                             for (var k = 0; k < areas[area].length; k++) {
                                 if (areas[area][k].pai === paiNome) { bloco = areas[area][k]; break; }
@@ -906,7 +944,9 @@ function htmlItensTexto(items) {
 
                             var existente = null;
                             for (var m = 0; m < bloco.linhas.length; m++) {
-                                if (bloco.linhas[m].desc.toLowerCase() === nomeComp.toLowerCase()) { existente = bloco.linhas[m]; break; }
+                                if (bloco.linhas[m].desc.toLowerCase() === nomeComp.toLowerCase()) {
+                                    existente = bloco.linhas[m]; break;
+                                }
                             }
                             if (existente) existente.qtdNum += q;
                             else bloco.linhas.push({ desc: nomeComp, qtdNum: q, qtdTexto: null });
@@ -917,7 +957,9 @@ function htmlItensTexto(items) {
 
                         var blocoS = null;
                         for (var k2 = 0; k2 < areas[areaS].length; k2++) {
-                            if (areas[areaS][k2].pai === null && areas[areaS][k2].obs === obsItem) { blocoS = areas[areaS][k2]; break; }
+                            if (areas[areaS][k2].pai === null && areas[areaS][k2].obs === obsItem) {
+                                blocoS = areas[areaS][k2]; break;
+                            }
                         }
                         if (!blocoS) {
                             blocoS = { pai: null, linhas: [], obs: obsItem };
@@ -944,19 +986,25 @@ function htmlItensTexto(items) {
 
                 ordem.sort().forEach(function (area) {
                     html += '<div class="area">' + area + '</div>';
-
                     areas[area].forEach(function (bloco) {
-                        // Item pai (só quando há composição)
                         if (bloco.pai) {
                             html += '<div class="itemPai">' + esc(bloco.pai) + '</div>';
                         }
-                        bloco.linhas.forEach(function (l) {
-                            var qtdTxt = l.qtdTexto ? l.qtdTexto : fmtQtdLocal(l.qtdNum);
-                            html += '<div class="item">'
-                                + '<span class="qtd">' + qtdTxt + '-</span>'
-                                + '<span class="desc">' + esc(l.desc) + '</span>'
-                                + '</div>';
-                        });
+
+                        var resumo = blocoEhBolo(bloco) ? resumoBolo(bloco.linhas) : '';
+
+                        if (resumo) {
+                            html += resumo;
+                        } else {
+                            bloco.linhas.forEach(function (l) {
+                                var qtdTxt = l.qtdTexto ? l.qtdTexto : fmtQtdLocal(l.qtdNum);
+                                html += '<div class="item">'
+                                    + '<span class="qtd">' + qtdTxt + '-</span>'
+                                    + '<span class="desc">' + esc(l.desc) + '</span>'
+                                    + '</div>';
+                            });
+                        }
+
                         if (bloco.obs) {
                             html += '<div class="obsItem"><b>Obs:</b> ' + esc(bloco.obs) + '</div>';
                         }

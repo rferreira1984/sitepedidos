@@ -1492,7 +1492,13 @@ function temKitFesta() {
             if (!p) return;
             const precos = p.prices.filter(pr => pr.price_type === 'tier');
             const opcao = precos[kitOpcaoAtual];
-            const bolos = Array.from(document.querySelectorAll('.km-select-bolo')).map(s => s.value).filter(Boolean).join(' + ');
+            var bolosArr = Array.from(document.querySelectorAll('.km-select-bolo'))
+        .map(function (s) { return s.value; }).filter(Boolean);
+    var kgPor = distribuirKgBolo(kgBaseBoloKit(), bolosArr.length);
+    var bolos = bolosArr.map(function (n, i) {
+        return n + ' (' + String(kgPor[i]).replace('.', ',') + ' kg)';
+    }).join(' + ');
+
             const refris = Array.from(document.querySelectorAll('.km-select-refri')).map(s => s.value).filter(Boolean).join(', ');
             const doces = Array.from(document.querySelectorAll('#kmDocesChips .km-chip.selected')).map(c => c.dataset.value).join(', ');
             const salgados = Array.from(document.querySelectorAll('#kmSalgadosChips .km-chip.selected')).map(c => c.dataset.value).join(', ');
@@ -2120,40 +2126,161 @@ function atualizarDivisaoModalKit() {
         }
     } catch (e) { /* melhor esforço */ }
 }
+/* ============================================================
+   KIT FESTA — PESO DO BOLO POR TAMANHO DO KIT
+   5 pessoas  → 1 kg
+   10 pessoas → 1,5 kg
+   15 pessoas → 2 kg
+   20 pessoas → 2,5 kg
+   ============================================================ */
+
+const KG_BOLO_POR_PESSOAS = { 5: 1, 10: 1.5, 15: 2, 20: 2.5 };
+const KG_BOLO_FESTA_NA_CAIXA = { 1: 0.5, 2: 0.7 };
+
+function pessoasDoKit(op) {
+    var txt = String((op && op.label) || '') + ' ' + String((op && op.composicao) || '');
+    var m = txt.match(/(\d{1,2})\s*(?:pessoas|person|pes)/i);
+    return m ? parseInt(m[1], 10) : 0;
+}
+
+function kgBaseBoloKit() {
+    // 1) valor configurado no cadastro do preço
+    try {
+        if (typeof kitAtual === 'undefined' || kitAtual == null ||
+            typeof produtosData === 'undefined' || !Array.isArray(produtosData)) return 1;
+
+        var p = produtosData.find(function (x) { return x.id === kitAtual; });
+        if (!p || !Array.isArray(p.prices)) return 1;
+
+        var tiers = p.prices.filter(function (x) { return x.price_type === 'tier'; });
+        var idx = (typeof kitOpcaoAtual !== 'undefined' && kitOpcaoAtual != null) ? kitOpcaoAtual : 0;
+        var op = tiers[idx] || tiers[0];
+        if (!op) return 1;
+
+        var rq = op.regras_quantidades || {};
+        if (typeof rq === 'string') { try { rq = JSON.parse(rq); } catch (e) { rq = {}; } }
+
+        var bruto = rq.BoloKg || rq.bolo_kg || rq.KgBolo || rq.PesoBolo;
+        var v = parseFloat(String(bruto == null ? '' : bruto).replace(',', '.'));
+        if (!isNaN(v) && v > 0) return v;
+
+        var pessoas = pessoasDoKit(op);
+
+        // 2) Festa na Caixa — tabela própria por pessoa
+        if (typeof ehFestaNaCaixa === 'function' && ehFestaNaCaixa()) {
+            if (KG_BOLO_FESTA_NA_CAIXA[pessoas]) return KG_BOLO_FESTA_NA_CAIXA[pessoas];
+            return 0.5;
+        }
+
+        // 3) Kit Festa — tabela por pessoas
+        if (KG_BOLO_POR_PESSOAS[pessoas]) return KG_BOLO_POR_PESSOAS[pessoas];
+
+        // 4) fallback pela posição do tier
+        var porIndice = [1, 1.5, 2, 2.5];
+        if (idx < porIndice.length) return porIndice[idx];
+    } catch (e) { /* melhor esforço */ }
+
+    return 1;
+}
+
+function distribuirKgBolo(totalKg, n) {
+    n = Math.max(1, parseInt(n, 10) || 1);
+    var total = Math.round((parseFloat(totalKg) || 0) * 1000) / 1000;
+    if (total <= 0) return [];
+
+    var base = Math.floor((total / n) * 100) / 100;
+    var out = [];
+    for (var i = 0; i < n; i++) out.push(base);
+
+    var resto = Math.round((total - base * n) * 100) / 100;
+    if (resto > 0) out[0] = Math.round((out[0] + resto) * 100) / 100;
+
+    return out;
+}
+
 function montarComposicaoKit() {
     var comps = [];
-    var bolos = Array.from(document.querySelectorAll('.km-select-bolo')).map(function(s) { return s.value; }).filter(Boolean);
-    bolos.forEach(function(nome) {
-        comps.push({ grupo: 'Bolo', product_id: ((typeof IDS_BOLO !== 'undefined') ? (IDS_BOLO[nome] || null) : null), nome: 'Bolo ' + nome, quantidade: 1, observacao: null });
-    });
-    var doces = Array.from(document.querySelectorAll('#kmDocesChips .km-chip.selected')).map(function(c) { return c.dataset.value; });
-   
+
+    /* ---------- BOLO: peso em kg dividido entre os sabores ---------- */
+    var bolos = Array.from(document.querySelectorAll('.km-select-bolo'))
+        .map(function (s) { return s.value; })
+        .filter(Boolean);
+
+    if (bolos.length > 0) {
+        var kgBase = kgBaseBoloKit();
+        var kgPorSabor = distribuirKgBolo(kgBase, bolos.length);
+
+        bolos.forEach(function (nome, i) {
+            comps.push({
+                grupo: 'Bolo',
+                product_id: ((typeof IDS_BOLO !== 'undefined') ? (IDS_BOLO[nome] || null) : null),
+                nome: 'Bolo ' + nome,
+                quantidade: kgPorSabor[i],
+                observacao: bolos.length > 1 ? 'metade do bolo' : null
+            });
+        });
+    }
+
+    /* ---------- BOLO ADICIONAL: mesmo sabor do principal ---------- */
+    if (typeof kitBoloExtraGramas !== 'undefined' && kitBoloExtraGramas > 0) {
+        var kgExtra = Math.round((kitBoloExtraGramas / 1000) * 1000) / 1000;
+        var saborPrincipal = bolos.length > 0 ? bolos[0] : null;
+
+        comps.push({
+            grupo: 'Bolo',
+            product_id: (saborPrincipal && typeof IDS_BOLO !== 'undefined')
+                ? (IDS_BOLO[saborPrincipal] || null) : null,
+            nome: 'Bolo adicional' + (saborPrincipal ? ' (' + saborPrincipal + ')' : ''),
+            quantidade: kgExtra,
+            observacao: kitBoloExtraGramas + 'g adicionais do sabor principal'
+        });
+    }
+
+    /* ---------- DOCES ---------- */
+    var doces = Array.from(document.querySelectorAll('#kmDocesChips .km-chip.selected'))
+        .map(function (c) { return c.dataset.value; });
     var totDoces = lerTotalComposicaoTxt('Doces');
     var qsDoces = distribuirQtdKit(totDoces, doces.length);
-    
-    doces.forEach(function(nome, i) {
-        comps.push({ grupo: 'Doces', product_id: ((typeof IDS_DOCES !== 'undefined') ? (IDS_DOCES[nome] || null) : null), nome: nome, quantidade: qsDoces[i], observacao: null });
+    doces.forEach(function (nome, i) {
+        comps.push({
+            grupo: 'Doces',
+            product_id: ((typeof IDS_DOCES !== 'undefined') ? (IDS_DOCES[nome] || null) : null),
+            nome: nome,
+            quantidade: qsDoces[i],
+            observacao: null
+        });
     });
-    var salgados = Array.from(document.querySelectorAll('#kmSalgadosChips .km-chip.selected')).map(function(c) { return c.dataset.value; });
+
+    /* ---------- SALGADOS ---------- */
+    var salgados = Array.from(document.querySelectorAll('#kmSalgadosChips .km-chip.selected'))
+        .map(function (c) { return c.dataset.value; });
     var totSalgados = lerTotalComposicaoTxt('Salgados');
     var qsSalgados = distribuirQtdKit(totSalgados, salgados.length);
-    salgados.forEach(function(nome, i) {
-        comps.push({ grupo: 'Salgados', product_id: ((typeof IDS_SALGADOS !== 'undefined') ? (IDS_SALGADOS[nome] || null) : null), nome: nome, quantidade: qsSalgados[i], observacao: null });
+    salgados.forEach(function (nome, i) {
+        comps.push({
+            grupo: 'Salgados',
+            product_id: ((typeof IDS_SALGADOS !== 'undefined') ? (IDS_SALGADOS[nome] || null) : null),
+            nome: nome,
+            quantidade: qsSalgados[i],
+            observacao: null
+        });
     });
-    var refris = Array.from(document.querySelectorAll('.km-select-refri')).map(function(s) { return s.value; }).filter(Boolean);
-var mapaRefri = ehFestaNaCaixa() ? IDS_REFRIGERANTE_LATA : IDS_REFRIGERANTE_2L;
-refris.forEach(function(nome) {
-    comps.push({
-        grupo: 'Refrigerante',
-        product_id: mapaRefri[nome] || null,
-        nome: nome,
-        quantidade: 1,
-        observacao: null
+
+    /* ---------- REFRIGERANTE ---------- */
+    var refris = Array.from(document.querySelectorAll('.km-select-refri'))
+        .map(function (s) { return s.value; })
+        .filter(Boolean);
+    var mapaRefri = ehFestaNaCaixa() ? IDS_REFRIGERANTE_LATA : IDS_REFRIGERANTE_2L;
+    refris.forEach(function (nome) {
+        comps.push({
+            grupo: 'Refrigerante',
+            product_id: mapaRefri[nome] || null,
+            nome: nome,
+            quantidade: 1,
+            observacao: null
+        });
     });
-});
-    if (typeof kitBoloExtraGramas !== 'undefined' && kitBoloExtraGramas > 0) {
-        comps.push({ grupo: 'Bolo', product_id: null, nome: 'Bolo adicional', quantidade: kitBoloExtraGramas / 1000, observacao: kitBoloExtraGramas + 'g' });
-    }
+
     return comps;
 }
 
