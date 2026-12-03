@@ -1063,8 +1063,10 @@ function htmlItensTexto(items) {
    IMPRESSÃO POR ÁREA — TÉRMICA 80mm
    Mesmo padrão da Cozinha, porém cada botão de área imprime
    SOMENTE os itens daquela área.
+   Bolos: quantidades somadas e sabores unificados.
    ============================================================ */
 (function () {
+    'use strict';
     function norm(s) { return String(s || '').trim().toUpperCase(); }
 
     function fmtQtdLocal(v) {
@@ -1081,11 +1083,58 @@ function htmlItensTexto(items) {
             ? pedidoAtualItens : (window.pedidoAtualItens || []);
     }
 
+    /* ---------- RESUMO DO BOLO ---------- */
+    function ehLinhaBolo(desc) {
+        return /^\s*bolo\b/i.test(String(desc || ''));
+    }
+
+    function saborDaLinha(desc) {
+        var nome = String(desc || '');
+        var mAd = nome.match(/bolo\s+adicional\s*\(([^)]+)\)/i);
+        if (mAd) return mAd[1].trim();
+        var m = nome.match(/^\s*bolo\s+(.+)$/i);
+        if (m) return m[1].replace(/\s*\([^)]*kg[^)]*\)\s*$/i, '').trim();
+        return '';
+    }
+
+    function blocoEhBolo(bloco) {
+        if (!bloco || !bloco.linhas || bloco.linhas.length === 0) return false;
+        return bloco.linhas.every(function (l) { return ehLinhaBolo(l.desc); });
+    }
+
+    function resumoBolo(linhas) {
+        var totalKg = 0;
+        var sabores = [];
+
+        linhas.forEach(function (l) {
+            totalKg += parseFloat(l.qtdNum) || 0;
+            var s = saborDaLinha(l.desc);
+            if (!s) return;
+            var jaTem = sabores.some(function (x) {
+                return x.toLowerCase() === s.toLowerCase();
+            });
+            if (!jaTem) sabores.push(s);
+        });
+
+        totalKg = Math.round(totalKg * 1000) / 1000;
+        if (totalKg <= 0) return '';
+
+        var txtKg = fmtQtdLocal(totalKg) + ' Kg';
+        var txtSab = sabores.length > 0 ? sabores.join(' / ') : 'Bolo';
+
+        return '<div class="item">'
+            + '<span class="qtd">' + txtKg + '-</span>'
+            + '<span class="desc">' + esc(txtSab) + '</span>'
+            + '</div>';
+    }
+
     // Áreas presentes no pedido (itens + composição dos kits)
     function getAreas() {
         var orig = [];
         getItens().forEach(function (i) {
-            if (i.local_producao && orig.indexOf(String(i.local_producao).trim()) === -1) orig.push(String(i.local_producao).trim());
+            if (i.local_producao && orig.indexOf(String(i.local_producao).trim()) === -1) {
+                orig.push(String(i.local_producao).trim());
+            }
             (i.composicao || []).forEach(function (c) {
                 var a = c.local_producao || i.local_producao;
                 if (a && orig.indexOf(String(a).trim()) === -1) orig.push(String(a).trim());
@@ -1104,7 +1153,7 @@ function htmlItensTexto(items) {
             var horaEntrega = p.hora_entrega || '-';
 
             var html = '<html><head><title>' + area + ' - Pedido #' + String(p.id || '').padStart(3, '0') + '</title>';
-           html += '<style>';
+            html += '<style>';
             html += '@page { size: 80mm auto; margin: 3mm; }';
             html += '* { box-sizing: border-box; }';
             html += 'body { font-family: "Courier New", monospace; width: 74mm; margin: 0 0 0 2mm; font-size: 12px; color: #000; }';
@@ -1113,19 +1162,19 @@ function htmlItensTexto(items) {
             html += '.subtitulo { font-size: 15px; font-weight: bold; margin-top: 2px; }';
             html += '.numero { font-size: 16px; font-weight: bold; margin: 2px 0; }';
             html += '.linha { border-top: 1px dashed #000; margin: 4px 0; }';
-            html += '.info { font-size: 15px; line-height: 1.5;font-weight: bold }';
+            html += '.info { font-size: 15px; line-height: 1.5; font-weight: bold; }';
             html += '.itemPai { font-size: 16px; font-weight: bold; padding: 4px 0 2px 0; border-bottom: 1px solid #000; margin-top: 6px; word-break: break-word; }';
             html += '.area { font-size: 16px; font-weight: bold; font-style: italic; text-align: center; color: #000; padding: 2px 0; margin: 4px 0 2px 0; }';
-           html += '.item { display: flex; align-items: flex-start; padding: 2px 0; font-size: 15px; font-weight: bold; }';
+            html += '.item { display: flex; align-items: flex-start; padding: 2px 0; font-size: 15px; font-weight: bold; }';
             html += '.item .qtd { flex: 0 0 auto; min-width: 26px; white-space: nowrap; }';
             html += '.item .desc { flex: 1; padding-right: 4px; word-break: break-word; text-align: left; }';
-            html += '.obsItem { font-size: 15px;font-weight: bold; font-style: italic; padding: 1px 0 1px 8px; word-break: break-word; }';
-            html += '.obs { font-size: 15px;font-weight: bold; margin-top: 4px; }';
+            html += '.obsItem { font-size: 15px; font-weight: bold; font-style: italic; padding: 1px 0 1px 8px; word-break: break-word; }';
+            html += '.obs { font-size: 15px; font-weight: bold; margin-top: 4px; }';
             html += '.rodape { text-align: center; font-size: 10px; margin-top: 8px; }';
             html += '@media print { .no-print { display: none; } }';
             html += '</style></head><body>';
 
-            // ===== CABEÇALHO PADRÃO (igual Cozinha) =====
+            // ===== CABEÇALHO PADRÃO =====
             html += '<div class="centro loja">SALGADOS &amp; CIA</div>';
             html += '<div class="centro numero">Pedido: #' + String(p.id || '').padStart(3, '0') + '</div>';
             html += '<div class="centro subtitulo">' + (p.tipo_logistica || '-') + '</div>';
@@ -1138,61 +1187,115 @@ function htmlItensTexto(items) {
 
             // ===== FAIXA DA ÁREA =====
             html += '<div class="area">' + area + '</div>';
-            if (itens.length === 0) {
-    var htmlTextoArea = htmlItensTexto(p.items);
-    if (htmlTextoArea) {
-        html += htmlTextoArea;
-    } else {
-        html += '<div class="centro">--- SEM ITENS NESTA ÁREA ---</div>';
-    }
-    // segue para observações/rodapé
-    if (p.observacoes) {
-        html += '<div class="linha"></div>';
-        html += '<div class="obs"><b>OBS Pedido:*</b> ' + p.observacoes + '</div>';
-    }
-    html += '<div class="linha"></div>';
-    html += '<div class="rodape">' + new Date().toLocaleString('pt-BR') + '</div>';
-    html += '<div class="no-print centro" style="margin-top:10px;"><button onclick="window.print()" style="padding:8px 20px;font-size:13px;">🖨️ Imprimir</button></div>';
-    html += '</body></html>';
-    var w0 = window.open('', '_blank', 'width=340,height=600');
-    if (!w0) { alert('Permita pop-ups para imprimir.'); return; }
-    w0.document.write(html); w0.document.close(); w0.focus(); w0.print();
-    return;
-}
 
-            var temConteudo = false;
+            if (itens.length === 0) {
+                var htmlTextoArea = htmlItensTexto(p.items);
+                html += htmlTextoArea || '<div class="centro">--- SEM ITENS NESTA ÁREA ---</div>';
+                if (p.observacoes) {
+                    html += '<div class="linha"></div>';
+                    html += '<div class="obs"><b>OBS Pedido:*</b> ' + p.observacoes + '</div>';
+                }
+                html += '<div class="linha"></div>';
+                html += '<div class="rodape">' + new Date().toLocaleString('pt-BR') + '</div>';
+                html += '<div class="no-print centro" style="margin-top:10px;"><button onclick="window.print()" style="padding:8px 20px;font-size:13px;">🖨️ Imprimir</button></div>';
+                html += '</body></html>';
+
+                var w0 = window.open('', '_blank', 'width=340,height=600');
+                if (!w0) { alert('Permita pop-ups para imprimir.'); return; }
+                w0.document.write(html); w0.document.close(); w0.focus(); w0.print();
+                return;
+            }
+
+            /* ---------- AGRUPAMENTO POR ITEM PAI ---------- */
+            var blocos = [];
+
+            function obterBloco(pai, obs) {
+                var k = String(pai == null ? '' : pai).toLowerCase();
+                for (var i = 0; i < blocos.length; i++) {
+                    if (blocos[i].chave === k) {
+                        if (!blocos[i].obs && obs) blocos[i].obs = obs;
+                        return blocos[i];
+                    }
+                }
+                var novo = { chave: k, pai: pai, linhas: [], obs: obs || '' };
+                blocos.push(novo);
+                return novo;
+            }
+
+            function somarLinha(bloco, desc, qtd) {
+                var alvo = String(desc || '').toLowerCase();
+                for (var i = 0; i < bloco.linhas.length; i++) {
+                    if (bloco.linhas[i].desc.toLowerCase() === alvo) {
+                        bloco.linhas[i].qtdNum += qtd;
+                        return;
+                    }
+                }
+                bloco.linhas.push({ desc: desc, qtdNum: qtd });
+            }
+
             itens.forEach(function (i) {
+                var linhaItem = i.product_name || 'Item';
                 var labelItem = i.label || '';
-                var linhaItem =(i.product_name || 'Item');
-                //if (labelItem) linhaItem += ' - ' + labelItem + ' (' + labelItem + ')';
+                var obsItem = i.observacao || '';
 
                 if (i.composicao && i.composicao.length > 0) {
-                    // Só as entradas de composição desta área
                     var entradas = i.composicao.filter(function (c) {
                         return norm(c.local_producao || i.local_producao) === areaNorm;
                     });
                     if (entradas.length === 0) return;
-                    temConteudo = true;
-                    html += '<div class="itemPai">' + linhaItem + '</div>';
+
+                    var bloco = obterBloco(linhaItem, obsItem);
+
                     entradas.forEach(function (c) {
-                        html += '<div class="item"><span class="qtd">' + fmtQtdLocal(c.quantidade) + '-</span><span class="desc">' + esc(c.product_name || 'Item') + '</span></div>';
+                        var q = parseFloat(c.quantidade);
+                        if (isNaN(q) || q <= 0) q = 1;
+                        somarLinha(bloco, c.product_name || 'Item', q);
                     });
+
                 } else if (norm(i.local_producao) === areaNorm) {
-                    // Item simples desta área
-                    temConteudo = true;
-                    html += '<div class="itemPai">' + linhaItem + '</div>';
-                    var qtd = i.quantidade_kg ? fmtQtdLocal(i.quantidade_kg) + '-kg' : fmtQtdLocal(i.quantidade) + '';
-                    html += '<div class="item"><span class="qtd">' +qtd+ '-</span><span class="desc">' +  (i.product_name || 'Item') + (labelItem ? ' (' + labelItem + ')' : '')  + '</span></div>';
-                }
-                 if (i.observacao) {
-                     html += '<div class="linha"></div>';
-                        html += '<div class="obsItem"><b>Obs do Item:**</b> ' + esc(i.observacao) + '</div>';
+                    var nomeS = (i.product_name || 'Item') + (labelItem ? ' (' + labelItem + ')' : '');
+                    var blocoS = obterBloco(nomeS, obsItem);
+
+                    if (i.quantidade_kg) {
+                        somarLinha(blocoS, nomeS, 0);
+                        blocoS.linhas[blocoS.linhas.length - 1].qtdTexto =
+                            fmtQtdLocal(i.quantidade_kg) + 'kg';
+                    } else {
+                        var qs = parseFloat(i.quantidade);
+                        if (isNaN(qs) || qs <= 0) qs = 1;
+                        somarLinha(blocoS, nomeS, qs);
                     }
-                   
+                }
             });
 
-            if (!temConteudo) {
+            /* ---------- RENDER ---------- */
+            if (blocos.length === 0) {
                 html += '<div class="centro">--- SEM ITENS NESTA ÁREA ---</div>';
+            } else {
+                blocos.forEach(function (bloco) {
+                    if (bloco.pai) {
+                        html += '<div class="itemPai">' + esc(bloco.pai) + '</div>';
+                    }
+
+                    var resumo = blocoEhBolo(bloco) ? resumoBolo(bloco.linhas) : '';
+
+                    if (resumo) {
+                        html += resumo;
+                    } else {
+                        bloco.linhas.forEach(function (l) {
+                            var qtdTxt = l.qtdTexto ? l.qtdTexto : fmtQtdLocal(l.qtdNum);
+                            html += '<div class="item">'
+                                + '<span class="qtd">' + qtdTxt + '-</span>'
+                                + '<span class="desc">' + esc(l.desc) + '</span>'
+                                + '</div>';
+                        });
+                    }
+
+                    if (bloco.obs) {
+                        html += '<div class="linha"></div>';
+                        html += '<div class="obsItem"><b>Obs do Item:**</b> ' + esc(bloco.obs) + '</div>';
+                    }
+                });
             }
 
             if (p.observacoes) {
@@ -1211,6 +1314,7 @@ function htmlItensTexto(items) {
             w.document.close();
             w.focus();
             w.print();
+
         } catch (e) {
             console.warn('Erro na impressão de área:', e);
         }
@@ -1255,6 +1359,7 @@ function htmlItensTexto(items) {
    Entrega: cabeçalho + Endereço/Pagamento + itens + valores
    Geral: Entrega + data do pedido e status
    Ambos com Pago/Saldo após o TOTAL
+   Bolos: quantidades somadas e sabores unificados.
    ============================================================ */
 (function () {
     function fmtQtd(v) {
@@ -1263,6 +1368,43 @@ function htmlItensTexto(items) {
     }
     function fmtMoeda(v) {
         return 'R$ ' + (parseFloat(v) || 0).toFixed(2).replace('.', ',');
+    }
+
+    /* ---------- RESUMO DO BOLO ---------- */
+    function ehLinhaBolo(desc) {
+        return /^\s*bolo\b/i.test(String(desc || ''));
+    }
+
+    function saborDaLinha(desc) {
+        var nome = String(desc || '');
+        var mAd = nome.match(/bolo\s+adicional\s*\(([^)]+)\)/i);
+        if (mAd) return mAd[1].trim();
+        var m = nome.match(/^\s*bolo\s+(.+)$/i);
+        if (m) return m[1].replace(/\s*\([^)]*kg[^)]*\)\s*$/i, '').trim();
+        return '';
+    }
+
+    function resumoBolo(linhas) {
+        var totalKg = 0;
+        var sabores = [];
+
+        linhas.forEach(function (l) {
+            totalKg += parseFloat(l.qtdNum) || 0;
+            var s = saborDaLinha(l.desc);
+            if (!s) return;
+            var jaTem = sabores.some(function (x) {
+                return x.toLowerCase() === s.toLowerCase();
+            });
+            if (!jaTem) sabores.push(s);
+        });
+
+        totalKg = Math.round(totalKg * 1000) / 1000;
+        if (totalKg <= 0) return '';
+
+        return {
+            qtd: fmtQtd(totalKg) + ' Kg',
+            desc: sabores.length > 0 ? sabores.join(' / ') : 'Bolo'
+        };
     }
 
     function imprimir(tipo) {
@@ -1291,7 +1433,6 @@ function htmlItensTexto(items) {
             var valorPago = parseFloat(p.valor_pago || 0);
             var saldo = Math.max(valorTotal - valorPago, 0);
             var statusPag = p.status_pagamento || 'Não Pago';
-
             var dataEntrega = p.data_entrega ? new Date(p.data_entrega).toLocaleDateString('pt-BR') : '-';
             var horaEntrega = p.hora_entrega || '-';
             var dataPedido = p.data_criacao ? new Date(p.data_criacao).toLocaleString('pt-BR') : '-';
@@ -1310,12 +1451,12 @@ function htmlItensTexto(items) {
             html += '.area { font-size: 16px; font-weight: bold; text-align: center; font-style: italic; color: #000; padding: 2px 0; margin: 4px 0 2px 0; }';
             html += '.itemPai { font-size: 12px; font-weight: bold; padding: 4px 0 2px 0; border-bottom: 1px solid #000; margin-top: 6px; word-break: break-word; }';
             html += '.item { display: flex; justify-content: space-between; padding: 2px 0; font-size: 12px; }';
-            html += '.item .desc { flex: 1; font-weight: bold;padding-right: 4px; word-break: break-word; }';
+            html += '.item .desc { flex: 1; font-weight: bold; padding-right: 4px; word-break: break-word; }';
             html += '.item .qtd { font-weight: bold; white-space: nowrap; }';
             html += '.totais { margin-top: 6px; font-weight: bold; font-size: 14px; }';
-            html += '.totais .linhaTotal { display: flex;font-weight: bold;  justify-content: space-between; padding: 2px 0; }';
+            html += '.totais .linhaTotal { display: flex; font-weight: bold; justify-content: space-between; padding: 2px 0; }';
             html += '.totais .total { font-size: 14px; font-weight: bold; border-top: 1px solid #000; margin-top: 3px; padding-top: 3px; }';
-            html += '.obsItem { font-size: 15px;font-weight: bold; font-style: italic; padding: 1px 0 1px 8px; word-break: break-word; }'
+            html += '.obsItem { font-size: 15px; font-weight: bold; font-style: italic; padding: 1px 0 1px 8px; word-break: break-word; }';
             html += '.obs { font-size: 11px; margin-top: 4px; }';
             html += '.rodape { text-align: center; font-size: 10px; margin-top: 8px; }';
             html += '@media print { .no-print { display: none; } }';
@@ -1330,52 +1471,83 @@ function htmlItensTexto(items) {
             html += '<div>Tel:' + (p.telefone || '-') + '</div>';
             html += '<div>Endereço:' + endereco + '</div>';
             html += '<div>Pagamento:' + (p.forma_pagamento || '-') + ' (' + statusPag + ')</div>';
-            //if (geral) {
-               // html += '<div>Pedido:' + dataPedido + '</div>';
-               // html += '<div>Status:' + (p.status || '-') + '</div>';
-            //}
             html += '</div>';
             html += '<div class="linha"></div>';
 
             if (itens.length === 0) {
-    var htmlTextoGeral = htmlItensTexto(p.items);
-    if (htmlTextoGeral) {
-        html += htmlTextoGeral;
-    } else {
-        html += '<div class="centro">--- SEM ITENS ---</div>';
-    }
-} else {
+                var htmlTextoGeral = htmlItensTexto(p.items);
+                if (htmlTextoGeral) {
+                    html += htmlTextoGeral;
+                } else {
+                    html += '<div class="centro">--- SEM ITENS ---</div>';
+                }
+            } else {
                 itens.forEach(function (i) {
-                    var labelItem = i.label || '';
-                    var linhaItem =(i.product_name || 'Item');
-                    
+                    var linhaItem = (i.product_name || 'Item');
                     html += '<div class="itemPai">' + linhaItem + '</div>';
 
                     if (i.composicao && i.composicao.length > 0) {
+                        /* ---- agrupa por área, somando linhas repetidas ---- */
                         var grupos = {};
+
                         i.composicao.forEach(function (c) {
                             var area = (c.local_producao || i.local_producao || 'GERAL').trim().toUpperCase() || 'GERAL';
                             if (!grupos[area]) grupos[area] = [];
-                            grupos[area].push({
-                                desc: c.product_name || 'Item',
-                                qtd: fmtQtd(c.quantidade)
-                            });
+
+                            var nomeComp = c.product_name || 'Item';
+                            var q = parseFloat(c.quantidade);
+                            if (isNaN(q) || q <= 0) q = 1;
+
+                            var existente = null;
+                            for (var k = 0; k < grupos[area].length; k++) {
+                                if (grupos[area][k].desc.toLowerCase() === nomeComp.toLowerCase()) {
+                                    existente = grupos[area][k];
+                                    break;
+                                }
+                            }
+                            if (existente) existente.qtdNum += q;
+                            else grupos[area].push({ desc: nomeComp, qtdNum: q });
                         });
+
                         Object.keys(grupos).sort().forEach(function (area) {
                             html += '<div class="area">' + area + '</div>';
-                            grupos[area].forEach(function (it) {
-                               //html += +'<div  class="item"><span class="desc">' + it.desc + '</span><span class="qtd">' + it.qtd + '</span></div>';
-                                html += '<div  class="item"><span class="qtd">' + it.qtd + ' - '+'</span><span class="desc"> ' + it.desc + '</span></div>';
+
+                            var linhas = grupos[area];
+                            var todosBolo = linhas.length > 0 && linhas.every(function (l) {
+                                return ehLinhaBolo(l.desc);
+                            });
+
+                            if (todosBolo) {
+                                var resumo = resumoBolo(linhas);
+                                if (resumo) {
+                                    html += '<div class="item">'
+                                        + '<span class="qtd">' + resumo.qtd + ' - </span>'
+                                        + '<span class="desc"> ' + esc(resumo.desc) + '</span>'
+                                        + '</div>';
+                                    return;
+                                }
+                            }
+
+                            linhas.forEach(function (l) {
+                                html += '<div class="item">'
+                                    + '<span class="qtd">' + fmtQtd(l.qtdNum) + ' - </span>'
+                                    + '<span class="desc"> ' + esc(l.desc) + '</span>'
+                                    + '</div>';
                             });
                         });
+
                     } else {
                         var areaSimples = (i.local_producao || 'GERAL').trim().toUpperCase() || 'GERAL';
                         var qtd = i.quantidade_kg ? fmtQtd(i.quantidade_kg) + 'kg' : fmtQtd(i.quantidade);
                         html += '<div class="area">' + areaSimples + '</div>';
-                        html += '<div class="item"><span class="qtd">' + qtd + ' - '+'</span><span class="desc"> ' + (i.product_name || 'Item') + '</span></div>';
+                        html += '<div class="item">'
+                            + '<span class="qtd">' + qtd + ' - </span>'
+                            + '<span class="desc"> ' + (i.product_name || 'Item') + '</span>'
+                            + '</div>';
                     }
+
                     if (i.observacao) {
-                     html += '<div class="linha"></div>';
+                        html += '<div class="linha"></div>';
                         html += '<div class="obsItem"><b>Obs do Item:**</b> ' + esc(i.observacao) + '</div>';
                     }
                 });
