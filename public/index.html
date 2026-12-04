@@ -4426,6 +4426,76 @@ function montarAvisoCheckout() {
     setTimeout(iniciar, 800);
     setTimeout(iniciar, 2000);
 })();
+/* ============================================================
+   CONFIRMAÇÃO PELA LOJA — abre o modal sem enviar código
+   ao cliente. O código é validado no servidor.
+   ============================================================ */
+(function () {
+    'use strict';
+    if (window.__codigoLojaAtivo) return;
+    window.__codigoLojaAtivo = true;
+
+    function criarBotao() {
+        if (document.getElementById('btnCodigoLoja')) return;
+        var form = document.getElementById('checkoutForm');
+        if (!form) return;
+
+        var btn = document.createElement('button');
+        btn.type = 'button';
+        btn.id = 'btnCodigoLoja';
+        btn.className = 'btn-checkout';
+        btn.style.cssText = 'background:#fff;border:2px dashed #b91c1c;color:#b91c1c;margin-top:6px;font-size:13px;';
+        btn.innerHTML = '<i class="fas fa-store"></i> Atendente: confirmar com código da loja';
+        btn.addEventListener('click', abrirCodigoLoja);
+        form.appendChild(btn);
+    }
+
+    function abrirCodigoLoja() {
+        var nome = document.getElementById('checkoutNome').value.trim();
+        var telefone = document.getElementById('checkoutTelefone').value.trim();
+        var data = document.getElementById('checkoutData').value;
+        var hora = document.getElementById('checkoutHora').value;
+
+        if (!nome || !telefone) { mostrarToast('Nome e telefone obrigatórios', 'error'); return; }
+        if (!data || !hora) { mostrarToast('Selecione data e horário', 'error'); return; }
+
+        var v = validarDataHoraPedido();
+        if (!v.ok) { mostrarToast(v.msg, 'error'); return; }
+        if (carrinho.length === 0) { mostrarToast('Carrinho vazio!', 'error'); return; }
+
+        pedidoPendenteCodigo = montarPayloadPedido();
+
+        var overlay = document.getElementById('codigoModalOverlay');
+        if (!overlay) return;
+
+        var texto = overlay.querySelector('p');
+        if (texto) {
+            texto.innerHTML = '<strong>Confirmação da loja.</strong> ' +
+                'Digite o código da loja para liberar este pedido. ' +
+                'Nenhuma mensagem será enviada ao cliente.';
+        }
+
+        document.querySelectorAll('.digito-checkout').forEach(function (d) { d.value = ''; });
+        overlay.classList.add('active');
+
+        clearInterval(codigoTimerCheckoutInterval);
+        var timer = document.getElementById('codigoTimerCheckout');
+        if (timer) timer.textContent = '';
+
+        var primeiro = document.querySelector('.digito-checkout');
+        if (primeiro) primeiro.focus();
+    }
+
+    function iniciar() { criarBotao(); }
+
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', iniciar);
+    } else {
+        iniciar();
+    }
+    setTimeout(iniciar, 800);
+    setTimeout(iniciar, 2000);
+})();
     </script>
 </body>
 </html>

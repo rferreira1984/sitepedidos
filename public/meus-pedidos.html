@@ -243,6 +243,289 @@ function rotuloData(dt) {
     return '';
 }
         preencherTelefoneLogado();
+  /* ============================================================
+   CANCELAMENTO DE PEDIDO — valida no servidor antes do WhatsApp
+   Permitido apenas nos status:
+   Pendente · Aguardando Pagamento · Confirmado
+   ============================================================ */
+(function () {
+    'use strict';
+    if (window.__cancelamentoPedidoAtivo) return;
+    window.__cancelamentoPedidoAtivo = true;
+
+    var WHATSAPP_LOJA = '5545999538639';
+
+    var STATUS_CANCELAVEIS = ['pendente', 'aguardando pagamento', 'confirmado'];
+
+    function normaliza(s) {
+        return String(s || '').trim().toLowerCase()
+            .normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    }
+
+    function podeCancelarLocal(status) {
+        return STATUS_CANCELAVEIS.indexOf(normaliza(status)) !== -1;
+    }
+
+    function brl(v) {
+        return 'R$ ' + (parseFloat(v) || 0).toFixed(2).replace('.', ',');
+    }
+
+    function dataBR(valor) {
+        var m = String(valor || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+        return m ? (m[3] + '/' + m[2] + '/' + m[1]) : '';
+    }
+
+    function telefoneDoCliente() {
+        try {
+            if (typeof telefoneAtual !== 'undefined' && telefoneAtual) return telefoneAtual;
+        } catch (e) {}
+        var inp = document.getElementById('telefone');
+        return inp ? inp.value.trim() : '';
+    }
+
+    function montarMensagem(id, dados) {
+        var p = dados || {};
+        var l = [];
+
+        l.push('Olá! Gostaria de *cancelar* o pedido #' + String(id).padStart(3, '0') + '.');
+        if (p.nome_cliente) l.push('Cliente: ' + p.nome_cliente);
+        if (p.data_criacao) {
+            var d = new Date(p.data_criacao);
+            if (!isNaN(d.getTime())) l.push('Pedido feito em: ' + d.toLocaleDateString('pt-BR'));
+        }
+        if (p.valor_total != null) l.push('Valor: ' + brl(p.valor_total));
+        if (p.data_entrega) {
+            var de = dataBR(p.data_entrega);
+            if (de) l.push('Entrega prevista: ' + de);
+        }
+        if (p.status) l.push('Status atual: ' + p.status);
+        l.push('');
+        l.push('Aguardo a confirmação do cancelamento.');
+
+        return l.join('\n');
+    }
+
+    function montarMensagemAtendimento(id, status) {
+        return 'Olá! Preciso de ajuda com o pedido #' + String(id).padStart(3, '0') +
+               ', que está com o status "' + (status || '—') + '". ' +
+               'Gostaria de verificar a possibilidade de cancelamento.';
+    }
+
+    function abrirWhatsApp(id, dados) {
+        window.open('https://wa.me/' + WHATSAPP_LOJA + '?text=' +
+            encodeURIComponent(montarMensagem(id, dados)), '_blank');
+    }
+
+    function abrirAtendimento(id, status) {
+        window.open('https://wa.me/' + WHATSAPP_LOJA + '?text=' +
+            encodeURIComponent(montarMensagemAtendimento(id, status)), '_blank');
+    }
+
+    /* ---------- atualiza a tela com o status real do servidor ---------- */
+    function atualizarStatusLocal(id, novoStatus) {
+        if (Array.isArray(pedidosCache)) {
+            pedidosCache.forEach(function (p) {
+                if (String(p.id) === String(id)) p.status = novoStatus;
+            });
+        }
+
+        document.querySelectorAll('#listaPedidos .pedido-card').forEach(function (card) {
+            var idEl = card.querySelector('.pedido-id');
+            if (!idEl) return;
+            var m = String(idEl.textContent).match(/\d+/);
+            if (!m || String(m[0]) !== String(id)) return;
+
+            var stEl = card.querySelector('.pedido-status');
+            if (stEl && novoStatus) {
+                stEl.textContent = novoStatus;
+                try { stEl.style.background = statusCor(novoStatus); } catch (e) {}
+            }
+
+            var wrap = card.querySelector('.btn-cancelar-wrap');
+            if (wrap) wrap.remove();
+        });
+
+        var box = document.getElementById('modalConteudo');
+        if (!box) return;
+        var titulo = box.querySelector('h2');
+        if (!titulo) return;
+        var mt = String(titulo.textContent).match(/\d+/);
+        if (!mt || String(mt[0]) !== String(id)) return;
+
+        var badge = box.querySelector('.status-badge');
+        if (badge && novoStatus) {
+            badge.textContent = novoStatus;
+            try { badge.style.background = statusCor(novoStatus); } catch (e) {}
+        }
+
+        var wrapModal = box.querySelector('.btn-cancelar-wrap');
+        if (wrapModal) wrapModal.remove();
+    }
+
+    /* ---------- substitui o botão por "Falar com atendimento" ---------- */
+    function trocarPorAtendimento(botao, id, status) {
+        var novo = document.createElement('button');
+        novo.type = 'button';
+        novo.className = 'btn-cancelar-pedido btn-atendimento';
+        novo.innerHTML = '<i class="fab fa-whatsapp"></i> Falar com atendimento';
+        novo.addEventListener('click', function (e) {
+            e.preventDefault();
+            e.stopPropagation();
+            abrirAtendimento(id, status);
+        });
+        botao.parentNode.replaceChild(novo, botao);
+    }
+
+    /* ---------- fluxo principal ---------- */
+    async function solicitarCancelamento(id, botao) {
+        var telefone = telefoneDoCliente();
+        if (!telefone) {
+            if (typeof mostrarToast === 'function') {
+                mostrarToast('Consulte seus pedidos informando o telefone antes de cancelar.', 'error');
+            }
+            return;
+        }
+
+        var textoOriginal = botao.innerHTML;
+        botao.disabled = true;
+        botao.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Verificando...';
+
+        try {
+            var res = await fetch(API + '/pedidos/' + encodeURIComponent(id) + '/cancelamento-validar', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ telefone: telefone })
+            });
+
+            var json = await res.json();
+            if (!json.success) throw new Error(json.message || 'Não foi possível validar o pedido.');
+
+            if (!json.pode_cancelar) {
+                atualizarStatusLocal(id, json.status);
+                trocarPorAtendimento(botao, id, json.status);
+                if (typeof mostrarToast === 'function') {
+                    mostrarToast(json.message, 'error');
+                }
+                return;
+            }
+
+            botao.disabled = false;
+            botao.innerHTML = textoOriginal;
+            abrirWhatsApp(id, json.pedido);
+
+        } catch (err) {
+            botao.disabled = false;
+            botao.innerHTML = textoOriginal;
+            if (typeof mostrarToast === 'function') {
+                mostrarToast('Erro: ' + err.message, 'error');
+            }
+        }
+    }
+
+    function criarBotao(id) {
+        var wrap = document.createElement('div');
+        wrap.className = 'btn-cancelar-wrap';
+        wrap.style.marginTop = '10px';
+
+        var btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'btn-cancelar-pedido';
+        btn.setAttribute('data-pedido', id);
+        btn.innerHTML = '<i class="fas fa-times-circle"></i> Cancelar pedido';
+        btn.addEventListener('click', function (e) {
+            e.preventDefault();
+            e.stopPropagation();
+            solicitarCancelamento(id, btn);
+        });
+
+        wrap.appendChild(btn);
+        return wrap;
+    }
+
+    function estilizar() {
+        if (document.getElementById('css-cancelar-pedido')) return;
+        var st = document.createElement('style');
+        st.id = 'css-cancelar-pedido';
+        st.textContent = [
+            '.btn-cancelar-pedido{width:100%;padding:9px 12px;border:1px solid #fecaca;border-radius:10px;background:#fef2f2;color:#b91c1c;font-size:12.5px;font-weight:700;cursor:pointer;font-family:"Inter",sans-serif;display:flex;align-items:center;justify-content:center;gap:6px;transition:all .15s;}',
+            '.btn-cancelar-pedido:hover{background:#fee2e2;border-color:#fca5a5;}',
+            '.btn-cancelar-pedido:disabled{opacity:.65;cursor:wait;}',
+            '.btn-cancelar-pedido.btn-atendimento{background:#ecfdf5;border-color:#a7f3d0;color:#047857;}',
+            '.btn-cancelar-pedido.btn-atendimento:hover{background:#d1fae5;border-color:#6ee7b7;}',
+            '.btn-cancelar-pedido i{font-size:12px;}'
+        ].join('\n');
+        document.head.appendChild(st);
+    }
+
+    function aplicarNaLista() {
+        document.querySelectorAll('#listaPedidos .pedido-card').forEach(function (card) {
+            if (card.querySelector('.btn-cancelar-wrap')) return;
+
+            var idEl = card.querySelector('.pedido-id');
+            var stEl = card.querySelector('.pedido-status');
+            if (!idEl || !stEl) return;
+
+            var m = String(idEl.textContent).match(/\d+/);
+            if (!m) return;
+            if (!podeCancelarLocal(stEl.textContent)) return;
+
+            card.appendChild(criarBotao(m[0]));
+        });
+    }
+
+    function aplicarNoModal() {
+        var box = document.getElementById('modalConteudo');
+        if (!box) return;
+        if (box.querySelector('.btn-cancelar-wrap')) return;
+
+        var titulo = box.querySelector('h2');
+        var badge = box.querySelector('.status-badge');
+        if (!titulo || !badge) return;
+
+        var m = String(titulo.textContent).match(/\d+/);
+        if (!m) return;
+        if (!podeCancelarLocal(badge.textContent)) return;
+
+        var aviso = document.createElement('div');
+        aviso.style.cssText = 'font-size:12px;color:#6b7280;margin-top:10px;line-height:1.5;';
+        aviso.textContent = 'Este pedido ainda pode ser cancelado. A confirmação é feita pelo WhatsApp da loja.';
+
+        var wrap = criarBotao(m[0]);
+        wrap.insertBefore(aviso, wrap.firstChild);
+
+        badge.insertAdjacentElement('afterend', wrap);
+    }
+
+    function observar() {
+        var lista = document.getElementById('listaPedidos');
+        if (lista && !lista.dataset.obsCancelar) {
+            lista.dataset.obsCancelar = '1';
+            new MutationObserver(function () { setTimeout(aplicarNaLista, 30); })
+                .observe(lista, { childList: true, subtree: true });
+        }
+        var modal = document.getElementById('modalConteudo');
+        if (modal && !modal.dataset.obsCancelar) {
+            modal.dataset.obsCancelar = '1';
+            new MutationObserver(function () { setTimeout(aplicarNoModal, 30); })
+                .observe(modal, { childList: true, subtree: true });
+        }
+    }
+
+    function iniciar() {
+        estilizar();
+        aplicarNaLista();
+        aplicarNoModal();
+        observar();
+    }
+
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', iniciar);
+    } else {
+        iniciar();
+    }
+    setTimeout(iniciar, 500);
+    setTimeout(iniciar, 1500);
+})();
     </script>
 </body>
 </html>

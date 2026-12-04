@@ -26,6 +26,62 @@
     const PIX_CIDADE = process.env.PIX_CIDADE || 'CASCAVEL';
     const MIN_PEDIDO_ENTREGA = parseFloat(process.env.MIN_PEDIDO_ENTREGA || '70');
     const MIN_PEDIDO_RETIRADA = parseFloat(process.env.MIN_PEDIDO_RETIRADA || '0');
+
+    // ===== CÓDIGO DE CONFIRMAÇÃO DA LOJA (atendente) =====
+const CODIGO_ADMIN_PEDIDO = String(process.env.CODIGO_ADMIN_PEDIDO || '').trim();
+
+if (!CODIGO_ADMIN_PEDIDO) {
+    console.warn('[confirmacao] CODIGO_ADMIN_PEDIDO não definido — confirmação pelo atendente desativada.');
+} else if (CODIGO_ADMIN_PEDIDO.length !== 4) {
+    console.warn('[confirmacao] CODIGO_ADMIN_PEDIDO deve ter exatamente 4 dígitos.');
+}
+
+// ===== CONTROLE DE TENTATIVAS (protege contra força bruta) =====
+const TENTATIVAS_CODIGO = new Map();
+const MAX_TENTATIVAS_CODIGO = 5;
+const JANELA_TENTATIVAS_MS = 10 * 60 * 1000;
+
+function chaveTentativas(req, telefone) {
+    const ip = (req.headers['x-forwarded-for'] || req.ip || '')
+        .toString().split(',')[0].trim();
+    return ip + '|' + telefone;
+}
+
+function tentativasExcedidas(chave) {
+    const reg = TENTATIVAS_CODIGO.get(chave);
+    if (!reg) return false;
+    if (Date.now() - reg.inicio > JANELA_TENTATIVAS_MS) {
+        TENTATIVAS_CODIGO.delete(chave);
+        return false;
+    }
+    return reg.total >= MAX_TENTATIVAS_CODIGO;
+}
+
+function registrarTentativa(chave) {
+    const agora = Date.now();
+    let reg = TENTATIVAS_CODIGO.get(chave);
+    if (!reg || agora - reg.inicio > JANELA_TENTATIVAS_MS) {
+        reg = { inicio: agora, total: 0 };
+        TENTATIVAS_CODIGO.set(chave, reg);
+    }
+    reg.total += 1;
+}
+
+function limparTentativasAntigas() {
+    const agora = Date.now();
+    for (const [chave, reg] of TENTATIVAS_CODIGO) {
+        if (agora - reg.inicio > JANELA_TENTATIVAS_MS) TENTATIVAS_CODIGO.delete(chave);
+    }
+}
+const timerLimpeza = setInterval(limparTentativasAntigas, 5 * 60 * 1000);
+if (timerLimpeza.unref) timerLimpeza.unref();
+
+function codigosIguais(a, b) {
+    const bufA = Buffer.from(String(a));
+    const bufB = Buffer.from(String(b));
+    if (bufA.length !== bufB.length) return false;
+    return crypto.timingSafeEqual(bufA, bufB);
+}
     // ===== TABELA DE FRETE POR DISTÂNCIA =====
 // Faixas de 1 a 10 km (valor fechado) e acima de 10 km (valor por km)
 const TABELA_FRETE = [
@@ -762,6 +818,71 @@ if (minPedido > 0 && subtotalProdutos < minPedido - 0.009) {
             res.status(500).json({ success: false, message: 'Erro ao calcular entrega' });
         }
     });
+
+    // ==================== VALIDAÇÃO DE CANCELAMENTO PELO CLIENTE ====================
+const STATUS_CANCELAVEIS = ['Pendente', 'Aguardando Pagamento', 'Confirmado'];
+
+app.post('/api/pedidos/:id/cancelamento-validar', async (req, res) => {
+    try {
+        const { telefone } = req.body || {};
+
+        if (!telefone) {
+            return res.status(400).json({ success: false, message: 'Telefone é obrigatório' });
+        }
+
+        const telefoneLimpo = String(telefone).replace(/\D/g, '');
+        if (telefoneLimpo.length < 10) {
+            return res.status(400).json({ success: false, message: 'Telefone inválido' });
+        }
+
+        const result = await pool.query(
+            `SELECT id, status, nome_cliente, telefone, valor_total,
+                    data_entrega, hora_entrega, data_criacao
+               FROM s_pedidos
+              WHERE id = $1`,
+            [req.params.id]
+        );
+
+        if (result.rows.length === 0) {
+            return res.status(404).json({ success: false, message: 'Pedido não encontrado' });
+        }
+
+        const pedido = result.rows[0];
+
+        // Mesma proteção usada na consulta: o telefone precisa ser dono do pedido
+        const telBanco = String(pedido.telefone || '').replace(/\D/g, '');
+        if (telBanco !== telefoneLimpo) {
+            return res.status(403).json({
+                success: false,
+                message: 'Telefone não corresponde a este pedido'
+            });
+        }
+
+        const podeCancelar = STATUS_CANCELAVEIS.includes(pedido.status);
+
+        return res.json({
+            success: true,
+            pode_cancelar: podeCancelar,
+            status: pedido.status,
+            pedido: {
+                id: pedido.id,
+                nome_cliente: pedido.nome_cliente,
+                valor_total: pedido.valor_total,
+                data_entrega: pedido.data_entrega,
+                hora_entrega: pedido.hora_entrega,
+                data_criacao: pedido.data_criacao
+            },
+            message: podeCancelar
+                ? 'Pedido disponível para cancelamento.'
+                : 'Este pedido já está em "' + pedido.status +
+                  '" e não pode mais ser cancelado pelo site. Fale com nosso atendimento pelo WhatsApp.'
+        });
+
+    } catch (err) {
+        console.error('Erro ao validar cancelamento:', err);
+        res.status(500).json({ success: false, message: 'Erro ao validar cancelamento' });
+    }
+});
     // Confirmar pedido pelo link
     app.get('/api/pedidos/confirmar/:token', async (req, res) => {
         try {
@@ -998,29 +1119,71 @@ async function calcularCustoEntrega(endereco, subtotal) {
         }
     });
     app.post('/api/auth/cliente/validar-codigo', async (req, res) => {
-        try {
-            const { telefone, codigo } = req.body;
-            if (!telefone || !codigo) return res.status(400).json({ success: false, message: 'Telefone e código são obrigatórios' });
-            const telefoneLimpo = String(telefone).replace(/\D/g, '');
-            const codigoLimpo = String(codigo).replace(/\D/g, '');
-            if (telefoneLimpo.length < 10) return res.status(400).json({ success: false, message: 'Telefone inválido' });
-            if (codigoLimpo.length !== 4) return res.status(400).json({ success: false, message: 'Código deve ter 4 dígitos' });
-            const result = await pool.query(
-                `SELECT * FROM codigos_verificacao
-                WHERE telefone = $1 AND codigo = $2 AND usado = false AND expira_em > NOW()
-                ORDER BY id DESC LIMIT 1`,
-                [telefoneLimpo, codigoLimpo]
-            );
-            if (result.rows.length === 0) {
-                return res.status(400).json({ success: false, message: 'Código inválido ou expirado' });
-            }
-            await pool.query('UPDATE codigos_verificacao SET usado = true WHERE id = $1', [result.rows[0].id]);
-            res.json({ success: true, message: 'Código validado!' });
-        } catch (err) {
-            console.error('Erro ao validar código:', err);
-            res.status(500).json({ success: false, message: 'Erro ao validar código' });
+    try {
+        const { telefone, codigo } = req.body;
+
+        if (!telefone || !codigo) {
+            return res.status(400).json({ success: false, message: 'Telefone e código são obrigatórios' });
         }
-    });
+
+        const telefoneLimpo = String(telefone).replace(/\D/g, '');
+        const codigoLimpo = String(codigo).replace(/\D/g, '');
+
+        if (telefoneLimpo.length < 10) {
+            return res.status(400).json({ success: false, message: 'Telefone inválido' });
+        }
+        if (!codigoLimpo) {
+            return res.status(400).json({ success: false, message: 'Código inválido ou expirado' });
+        }
+
+        const chave = chaveTentativas(req, telefoneLimpo);
+
+        if (tentativasExcedidas(chave)) {
+            return res.status(429).json({
+                success: false,
+                message: 'Muitas tentativas inválidas. Aguarde alguns minutos e tente novamente.'
+            });
+        }
+
+        // ===== 1) CÓDIGO DA LOJA (atendente) =====
+        if (CODIGO_ADMIN_PEDIDO && codigosIguais(codigoLimpo, CODIGO_ADMIN_PEDIDO)) {
+            TENTATIVAS_CODIGO.delete(chave);
+            console.log('[confirmacao] Liberado por código da loja. Telefone:', telefoneLimpo);
+            return res.json({
+                success: true,
+                admin: true,
+                message: 'Pedido liberado pelo código da loja.'
+            });
+        }
+
+        // ===== 2) CÓDIGO ENVIADO AO CLIENTE =====
+        if (codigoLimpo.length !== 4) {
+            registrarTentativa(chave);
+            return res.status(400).json({ success: false, message: 'Código deve ter 4 dígitos' });
+        }
+
+        const result = await pool.query(
+            `SELECT * FROM codigos_verificacao
+             WHERE telefone = $1 AND codigo = $2 AND usado = false AND expira_em > NOW()
+             ORDER BY id DESC LIMIT 1`,
+            [telefoneLimpo, codigoLimpo]
+        );
+
+        if (result.rows.length === 0) {
+            registrarTentativa(chave);
+            return res.status(400).json({ success: false, message: 'Código inválido ou expirado' });
+        }
+
+        await pool.query('UPDATE codigos_verificacao SET usado = true WHERE id = $1', [result.rows[0].id]);
+        TENTATIVAS_CODIGO.delete(chave);
+
+        res.json({ success: true, admin: false, message: 'Código validado!' });
+
+    } catch (err) {
+        console.error('Erro ao validar código:', err);
+        res.status(500).json({ success: false, message: 'Erro ao validar código' });
+    }
+});
     app.post('/api/auth/cliente/recuperar-enviar-codigo', async (req, res) => {
         try {
             const { telefone } = req.body;
