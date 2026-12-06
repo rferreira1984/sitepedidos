@@ -4427,30 +4427,80 @@ function montarAvisoCheckout() {
     setTimeout(iniciar, 2000);
 })();
 /* ============================================================
-   CONFIRMAÇÃO PELA LOJA — abre o modal sem enviar código
-   ao cliente. O código é validado no servidor.
+   CONFIRMAÇÃO PELO ATENDENTE — modal oculto
+   Sem botão na tela. Abre por gesto discreto:
+   • 5 toques no título "Finalizar Pedido" (celular)
+   • Ctrl + Alt + L (computador)
    ============================================================ */
 (function () {
     'use strict';
-    if (window.__codigoLojaAtivo) return;
-    window.__codigoLojaAtivo = true;
+    if (window.__atendenteAtivo) return;
+    window.__atendenteAtivo = true;
 
-    function criarBotao() {
-        if (document.getElementById('btnCodigoLoja')) return;
-        var form = document.getElementById('checkoutForm');
-        if (!form) return;
+    var TOQUES_NECESSARIOS = 5;
+    var JANELA_TOQUES_MS = 2500;
+    var toques = 0;
+    var primeiroToque = 0;
 
-        var btn = document.createElement('button');
-        btn.type = 'button';
-        btn.id = 'btnCodigoLoja';
-        btn.className = 'btn-checkout';
-        btn.style.cssText = 'background:#fff;border:2px dashed #b91c1c;color:#b91c1c;margin-top:6px;font-size:13px;';
-        btn.innerHTML = '<i class="fas fa-store"></i> Atendente: confirmar com código da loja';
-        btn.addEventListener('click', abrirCodigoLoja);
-        form.appendChild(btn);
+    function estilos() {
+        if (document.getElementById('css-atendente')) return;
+        var st = document.createElement('style');
+        st.id = 'css-atendente';
+        st.textContent = [
+            '#atendenteOverlay{display:none;position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:600;align-items:center;justify-content:center;padding:16px;}',
+            '#atendenteOverlay.active{display:flex;}',
+            '#atendenteBox{background:#fff;border-radius:16px;max-width:380px;width:100%;padding:24px;font-family:"Inter",sans-serif;}',
+            '#atendenteBox h2{font-size:18px;font-weight:700;margin-bottom:8px;color:#1a2e1a;}',
+            '#atendenteBox p{font-size:13px;color:#6b7280;line-height:1.5;margin-bottom:14px;}',
+            '#atendenteCodigo{width:100%;padding:12px;border:2px solid #d1d5db;border-radius:10px;font-size:18px;text-align:center;letter-spacing:4px;outline:none;font-weight:700;}',
+            '#atendenteCodigo:focus{border-color:#680102;}',
+            '#atendenteMsg{font-size:12px;color:#dc2626;margin-top:8px;min-height:16px;text-align:center;}',
+            '#atendenteAcoes{display:flex;gap:8px;margin-top:14px;}',
+            '#atendenteAcoes button{flex:1;padding:11px;border-radius:10px;font-size:13px;font-weight:700;cursor:pointer;font-family:"Inter",sans-serif;}',
+            '#btnAtendenteOk{background:#680102;border:none;color:#fff;}',
+            '#btnAtendenteOk:disabled{opacity:.6;cursor:wait;}',
+            '#btnAtendenteCancelar{background:#f3f4f6;border:1px solid #e5e7eb;color:#4b5563;}',
+            /* facilita o gesto no título e evita seleção/zoom acidental */
+            '#checkoutOverlay .checkout-modal h2{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;touch-action:manipulation;}'
+        ].join('\n');
+        document.head.appendChild(st);
     }
 
-    function abrirCodigoLoja() {
+    function montarModal() {
+        if (document.getElementById('atendenteOverlay')) return;
+        var ov = document.createElement('div');
+        ov.id = 'atendenteOverlay';
+        ov.innerHTML =
+            '<div id="atendenteBox">' +
+                '<h2>🏪 Confirmar pedido da loja</h2>' +
+                '<p>Digite o código da loja. Nenhuma mensagem será enviada ao cliente.</p>' +
+                '<input type="text" id="atendenteCodigo" autocomplete="off" placeholder="Código da loja">' +
+                '<div id="atendenteMsg"></div>' +
+                '<div id="atendenteAcoes">' +
+                    '<button type="button" id="btnAtendenteCancelar">Cancelar</button>' +
+                    '<button type="button" id="btnAtendenteOk">Confirmar pedido</button>' +
+                '</div>' +
+            '</div>';
+        document.body.appendChild(ov);
+
+        document.getElementById('btnAtendenteCancelar').onclick = fechar;
+        document.getElementById('btnAtendenteOk').onclick = confirmar;
+        document.getElementById('atendenteCodigo').addEventListener('keydown', function (e) {
+            if (e.key === 'Enter') { e.preventDefault(); confirmar(); }
+        });
+        ov.addEventListener('click', function (e) {
+            if (e.target === ov) fechar();
+        });
+    }
+
+    function msg(t) {
+        var el = document.getElementById('atendenteMsg');
+        if (el) el.textContent = t || '';
+    }
+
+    function abrir() {
+        if (document.getElementById('atendenteOverlay').classList.contains('active')) return;
+
         var nome = document.getElementById('checkoutNome').value.trim();
         var telefone = document.getElementById('checkoutTelefone').value.trim();
         var data = document.getElementById('checkoutData').value;
@@ -4463,30 +4513,114 @@ function montarAvisoCheckout() {
         if (!v.ok) { mostrarToast(v.msg, 'error'); return; }
         if (carrinho.length === 0) { mostrarToast('Carrinho vazio!', 'error'); return; }
 
-        pedidoPendenteCodigo = montarPayloadPedido();
-
-        var overlay = document.getElementById('codigoModalOverlay');
-        if (!overlay) return;
-
-        var texto = overlay.querySelector('p');
-        if (texto) {
-            texto.innerHTML = '<strong>Confirmação da loja.</strong> ' +
-                'Digite o código da loja para liberar este pedido. ' +
-                'Nenhuma mensagem será enviada ao cliente.';
-        }
-
-        document.querySelectorAll('.digito-checkout').forEach(function (d) { d.value = ''; });
-        overlay.classList.add('active');
-
-        clearInterval(codigoTimerCheckoutInterval);
-        var timer = document.getElementById('codigoTimerCheckout');
-        if (timer) timer.textContent = '';
-
-        var primeiro = document.querySelector('.digito-checkout');
-        if (primeiro) primeiro.focus();
+        msg('');
+        var inp = document.getElementById('atendenteCodigo');
+        if (inp) inp.value = '';
+        document.getElementById('atendenteOverlay').classList.add('active');
+        if (inp) inp.focus();
     }
 
-    function iniciar() { criarBotao(); }
+    function fechar() {
+        document.getElementById('atendenteOverlay').classList.remove('active');
+        msg('');
+    }
+
+    async function confirmar() {
+        var btn = document.getElementById('btnAtendenteOk');
+        var inp = document.getElementById('atendenteCodigo');
+        var codigo = inp ? inp.value.trim() : '';
+
+        if (!codigo) { msg('Digite o código da loja.'); return; }
+
+        btn.disabled = true;
+        btn.textContent = 'Verificando...';
+        msg('');
+
+        try {
+            var auth = await fetch(API + '/pedidos/autorizar-atendente', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ codigo: codigo })
+            });
+            var aj = await auth.json();
+
+            if (!aj.success) {
+                msg(aj.message || 'Código incorreto.');
+                btn.disabled = false;
+                btn.textContent = 'Confirmar pedido';
+                return;
+            }
+
+            var payload = montarPayloadPedido();
+            var res = await fetch(API + '/pedidos', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+            });
+            var json = await res.json();
+            if (!json.success) throw new Error(json.message || 'Erro ao criar pedido.');
+
+            mostrarToast('✅ Pedido criado pelo atendente!', 'success');
+            fechar();
+            fecharCheckout();
+            carrinho = [];
+            localStorage.setItem('carrinho', JSON.stringify(carrinho));
+            atualizarCarrinhoUI();
+            document.getElementById('checkoutForm').reset();
+
+        } catch (err) {
+            msg('Erro: ' + err.message);
+        } finally {
+            btn.disabled = false;
+            btn.textContent = 'Confirmar pedido';
+        }
+    }
+
+    /* ---------- gesto: 5 toques no título do checkout ---------- */
+    function instalarGesto() {
+        var titulo = document.querySelector('#checkoutOverlay .checkout-modal h2');
+        if (!titulo || titulo.dataset.gestoAtendente) return;
+        titulo.dataset.gestoAtendente = '1';
+
+        titulo.addEventListener('pointerdown', function () {
+            var agora = Date.now();
+
+            if (agora - primeiroToque > JANELA_TOQUES_MS) {
+                toques = 0;
+                primeiroToque = agora;
+            }
+
+            toques++;
+
+            if (toques >= TOQUES_NECESSARIOS) {
+                toques = 0;
+                primeiroToque = 0;
+                abrir();
+            }
+        });
+    }
+
+    /* ---------- atalho: Ctrl + Alt + L ---------- */
+    function instalarAtalho() {
+        document.addEventListener('keydown', function (e) {
+            if (!e.ctrlKey || !e.altKey) return;
+            var tecla = String(e.key || '').toLowerCase();
+            if (tecla !== 'l') return;
+
+            var overlay = document.getElementById('checkoutOverlay');
+            if (!overlay || !overlay.classList.contains('active')) return;
+
+            e.preventDefault();
+            abrir();
+        });
+    }
+
+    function iniciar() {
+        estilos();
+        montarModal();
+        instalarGesto();
+        instalarAtalho();
+    }
 
     if (document.readyState === 'loading') {
         document.addEventListener('DOMContentLoaded', iniciar);
@@ -4495,6 +4629,7 @@ function montarAvisoCheckout() {
     }
     setTimeout(iniciar, 800);
     setTimeout(iniciar, 2000);
+    setTimeout(iniciar, 3500);
 })();
     </script>
 </body>

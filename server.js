@@ -1201,7 +1201,7 @@ async function calcularCustoEntrega(endereco, subtotal) {
                 VALUES ($1, $2, NOW() + INTERVAL '10 minutes')`,
                 [telefoneLimpo, codigo]
             );
-            await enviarWebhookVerificacao(telefoneLimpo, codigo);
+           await enviarWebhookVerificacao(telefoneLimpo, codigo);
             res.json({ success: true, message: 'Código enviado para seu WhatsApp!' });
         } catch (err) {
             console.error('Erro ao enviar código de recuperação:', err);
@@ -1791,6 +1791,76 @@ app.post('/api/pedidos/:id/notificar', authMiddleware, async (req, res) => {
             res.status(500).json({ success: false, message: 'Erro ao remover preço' });
         }
     });
+    // ==================== AUTORIZAÇÃO PELO CÓDIGO DA LOJA (ATENDENTE) ====================
+const TENT_LOJA = new Map();
+const MAX_TENT_LOJA = 8;
+const JANELA_TENT_LOJA = 10 * 60 * 1000;
+
+function ipRequisicao(req) {
+    return String(req.headers['x-forwarded-for'] || req.ip || '')
+        .split(',')[0].trim() || 'desconhecido';
+}
+
+function lojaBloqueada(ip) {
+    const reg = TENT_LOJA.get(ip);
+    if (!reg) return false;
+    if (Date.now() - reg.inicio > JANELA_TENT_LOJA) {
+        TENT_LOJA.delete(ip);
+        return false;
+    }
+    return reg.total >= MAX_TENT_LOJA;
+}
+
+function registrarFalhaLoja(ip) {
+    const agora = Date.now();
+    let reg = TENT_LOJA.get(ip);
+    if (!reg || agora - reg.inicio > JANELA_TENT_LOJA) {
+        reg = { inicio: agora, total: 0 };
+        TENT_LOJA.set(ip, reg);
+    }
+    reg.total += 1;
+}
+
+app.post('/api/pedidos/autorizar-atendente', (req, res) => {
+    try {
+        if (!CODIGO_ADMIN_PEDIDO) {
+            return res.status(503).json({
+                success: false,
+                message: 'Código da loja não configurado. Defina CODIGO_ADMIN_PEDIDO e reinicie.'
+            });
+        }
+
+        const ip = ipRequisicao(req);
+
+        if (lojaBloqueada(ip)) {
+            return res.status(429).json({
+                success: false,
+                message: 'Muitas tentativas. Aguarde alguns minutos.'
+            });
+        }
+
+        const informado = String((req.body || {}).codigo || '').trim();
+        if (!informado) {
+            return res.status(400).json({ success: false, message: 'Informe o código da loja.' });
+        }
+
+        if (!codigosIguais(informado, CODIGO_ADMIN_PEDIDO)) {
+            registrarFalhaLoja(ip);
+            return res.status(401).json({ success: false, message: 'Código da loja incorreto.' });
+        }
+
+        TENT_LOJA.delete(ip);
+        console.log('[atendente] Pedido autorizado. IP:', ip);
+
+        return res.json({ success: true, autorizado: true, message: 'Pedido liberado pela loja.' });
+
+    } catch (err) {
+        console.error('Erro ao autorizar atendente:', err);
+        res.status(500).json({ success: false, message: 'Erro ao autorizar' });
+    }
+});
+
+console.log('[rotas] POST /api/pedidos/autorizar-atendente registrada');
     // ==================== PÁGINAS ====================
     app.get('/', (req, res) => {
         res.sendFile(path.join(__dirname, 'public', 'index.html'));
