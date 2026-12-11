@@ -4546,12 +4546,18 @@ function montarAvisoCheckout() {
 
             if (!aj.success) {
                 msg(aj.message || 'Código incorreto.');
-                btn.disabled = false;
-                btn.textContent = 'Confirmar pedido';
+                return;
+            }
+
+            // Prova de que o código da loja foi validado no servidor
+            if (!aj.autorizacao) {
+                msg('O servidor não devolveu a autorização. Atualize e reinicie o server.js.');
                 return;
             }
 
             var payload = montarPayloadPedido();
+            payload.autorizacao_atendente = aj.autorizacao;
+
             var res = await fetch(API + '/pedidos', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
@@ -4560,7 +4566,7 @@ function montarAvisoCheckout() {
             var json = await res.json();
             if (!json.success) throw new Error(json.message || 'Erro ao criar pedido.');
 
-            mostrarToast('✅ Pedido criado pelo atendente!', 'success');
+            mostrarToast('Pedido criado pelo atendente!', 'success');
             fechar();
             fecharCheckout();
             carrinho = [];
@@ -4630,6 +4636,196 @@ function montarAvisoCheckout() {
     setTimeout(iniciar, 800);
     setTimeout(iniciar, 2000);
     setTimeout(iniciar, 3500);
+})();
+/* ============================================================
+   TOPPER OPCIONAL NO BOLO DE FESTA  —  v3
+   Produto inativo em /api/topper. Estado em variável, não no DOM.
+   ============================================================ */
+(function () {
+    'use strict';
+    if (window.__topperV3) return;
+    window.__topperV3 = true;
+    window.__topperVersao = '3.0';
+
+    var TOPPER = null;
+    var carregando = false;
+    var escolhido = false;
+
+    function brl(v) {
+        return 'R$ ' + (parseFloat(v) || 0).toFixed(2).replace('.', ',');
+    }
+
+    function ehCaseiro() {
+        try {
+            if (typeof quiloAtual === 'undefined' || quiloAtual == null) return false;
+            var lista = (typeof produtosData !== 'undefined' && Array.isArray(produtosData)) ? produtosData : [];
+            var p = lista.find(function (x) { return x.id === quiloAtual; });
+            if (!p) return false;
+            return /caseiro/i.test(p.categoria_nome || '');
+        } catch (e) { return false; }
+    }
+
+    function disponivel() {
+        return !!TOPPER && !ehCaseiro();
+    }
+
+    function carregar() {
+        if (TOPPER || carregando) return;
+        carregando = true;
+
+        fetch(API + '/topper')
+            .then(function (r) { return r.json(); })
+            .then(function (j) {
+                if (j.success && j.data) {
+                    TOPPER = j.data;
+                    console.info('[topper v3] produto:', TOPPER);
+                } else {
+                    console.warn('[topper v3] sem produto:', j.message);
+                }
+            })
+            .catch(function (e) { console.warn('[topper v3] falha:', e.message); })
+            .then(function () { carregando = false; sincronizar(); });
+    }
+
+    function criar() {
+        var overlay = document.getElementById('quiloModalOverlay');
+        if (!overlay) return null;
+
+        var sec = document.getElementById('quiloTopperSection');
+        if (sec) return sec;
+
+        sec = document.createElement('div');
+        sec.className = 'km-section';
+        sec.id = 'quiloTopperSection';
+        sec.innerHTML =
+            '<label>🎉 Topper</label>' +
+            '<div class="km-info" style="font-size:11px;color:#9ca3af;margin-bottom:6px;">' +
+                'Topper decorativo para o bolo (opcional)' +
+            '</div>' +
+            '<select class="km-select" id="quiloTopper">' +
+                '<option value="0">Sem topper</option>' +
+                '<option value="1">Com topper</option>' +
+            '</select>';
+
+        var obs = document.getElementById('quiloObs');
+        var ref = obs ? obs.closest('.km-section') : null;
+        if (ref && ref.parentNode) ref.parentNode.insertBefore(sec, ref);
+        else {
+            var modal = overlay.querySelector('.kit-modal');
+            if (modal) modal.appendChild(sec);
+        }
+
+        var sel = sec.querySelector('#quiloTopper');
+        if (sel) {
+            sel.onchange = function () {
+                escolhido = (this.value === '1');
+                console.info('[topper v3] escolhido:', escolhido);
+                try { window.atualizarQuiloModal(); } catch (e) {}
+            };
+            sel.value = '0';
+        }
+
+        return sec;
+    }
+
+    function sincronizar() {
+        var sec = criar();
+        if (!sec) return;
+
+        if (!disponivel()) {
+            sec.style.display = 'none';
+            return;
+        }
+
+        sec.style.display = '';
+
+        var sel = sec.querySelector('#quiloTopper');
+        if (!sel) return;
+
+        var op2 = sel.options && sel.options[1];
+        if (op2) op2.textContent = 'Com topper (+ ' + brl(TOPPER.preco) + ')';
+
+        var alvo = escolhido ? '1' : '0';
+        if (sel.value !== alvo) sel.value = alvo;
+    }
+
+    var _abrir = window.abrirQuiloModal;
+    if (typeof _abrir === 'function') {
+        window.abrirQuiloModal = function (id, nome) {
+            var r = _abrir.apply(this, arguments);
+            try {
+                escolhido = false;
+                sincronizar();
+                carregar();
+            } catch (e) { console.warn('[topper v3] abrir:', e.message); }
+            return r;
+        };
+    }
+
+    var _atualizar = window.atualizarQuiloModal;
+    if (typeof _atualizar === 'function') {
+        window.atualizarQuiloModal = function () {
+            var r = _atualizar.apply(this, arguments);
+            try {
+                sincronizar();
+
+                if (escolhido && disponivel()) {
+                    var gramas = parseFloat(typeof quiloGramas !== 'undefined' ? quiloGramas : 0) || 0;
+                    var precoKg = parseFloat(typeof quiloPrecoKg !== 'undefined' ? quiloPrecoKg : 0) || 0;
+                    var el = document.getElementById('quiloPreco');
+                    if (el) el.textContent = brl((gramas / 1000) * precoKg + TOPPER.preco);
+                }
+            } catch (e) { /* melhor esforço */ }
+            return r;
+        };
+    }
+
+    var _confirmar = window.confirmarQuilo;
+    if (typeof _confirmar === 'function') {
+        window.confirmarQuilo = function () {
+            var nomeBolo = (typeof quiloNome !== 'undefined') ? quiloNome : '';
+            var gramas = parseFloat(typeof quiloGramas !== 'undefined' ? quiloGramas : 0) || 0;
+            var quer = escolhido && disponivel();
+            var antes = Array.isArray(carrinho) ? carrinho.length : 0;
+
+            var r = _confirmar.apply(this, arguments);
+
+            try {
+                if (!quer) return r;
+                if (!Array.isArray(carrinho) || carrinho.length <= antes) return r;
+
+                carrinho.push({
+                    id: TOPPER.id,
+                    itemKey: 'topper-' + Date.now(),
+                    nome: TOPPER.nome,
+                    icone: '🎉',
+                    preco: TOPPER.preco,
+                    qtd: 1,
+                    label: 'Topper',
+                    descricao: 'Topper decorativo do bolo ' + nomeBolo +
+                               ' (' + brl(gramas / 1000) + ' kg)',
+                    preco_total: TOPPER.preco
+                });
+
+                localStorage.setItem('carrinho', JSON.stringify(carrinho));
+                atualizarCarrinhoUI();
+                mostrarToast('🎉 Topper adicionado (+ ' + brl(TOPPER.preco) + ')', 'success');
+                escolhido = false;
+            } catch (e) { /* melhor esforço */ }
+
+            return r;
+        };
+    }
+
+    function iniciar() { criar(); carregar(); }
+
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', iniciar);
+    } else {
+        iniciar();
+    }
+    setTimeout(iniciar, 900);
+    setTimeout(iniciar, 1800);
 })();
     </script>
 </body>

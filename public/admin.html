@@ -3806,10 +3806,11 @@ function htmlItensTexto(items) {
     function linhaHTML(p) {
         var sc = typeof badgeStatus === 'function' ? badgeStatus(p.status) : 'finalizado';
         var origem = typeof badgeSistema === 'function' ? badgeSistema(p.sistema) : '-';
+        var origem_1 = p.origem === 'Atendente' ? '🎧' : '🤝';
         return '<tr>' +
             '<td><strong>#' + String(p.id).padStart(3, '0') + '</strong></td>' +
             '<td>' + (p.data_criacao ? new Date(p.data_criacao).toLocaleDateString('pt-BR') : '-') + '</td>' +
-            '<td>' + origem + '</td>' +
+            '<td>' + origem + ' ' + origem_1 + '</td>' +
             '<td>' + esc(p.nome_cliente || '-') + '</td>' +
             '<td>' + esc(p.telefone || '-') + '</td>' +
             '<td style="max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="' + esc(p.items || '') + '">' + esc(p.items || '-') + '</td>' +

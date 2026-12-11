@@ -27,6 +27,26 @@
     const MIN_PEDIDO_ENTREGA = parseFloat(process.env.MIN_PEDIDO_ENTREGA || '70');
     const MIN_PEDIDO_RETIRADA = parseFloat(process.env.MIN_PEDIDO_RETIRADA || '0');
 
+
+
+    // ===== ORIGEM DO PEDIDO (Cliente ou Atendente) =====
+// A origem nunca vem de um campo solto do body: só é "Atendente" quando
+// o cliente envia a autorização assinada devolvida por /autorizar-atendente.
+const ORIGENS_VALIDAS = ['Cliente', 'Atendente'];
+
+function origemDoPedido(req) {
+    const autorizacao = (req.body || {}).autorizacao_atendente;
+    if (!autorizacao) return 'Cliente';
+
+    try {
+        const dados = jwt.verify(String(autorizacao), JWT_SECRET);
+        if (dados && dados.tipo === 'atendente') return 'Atendente';
+    } catch (err) {
+        console.warn('[pedidos] Autorização de atendente inválida ou expirada:', err.message);
+    }
+
+    return 'Cliente';
+}
     // ===== CÓDIGO DE CONFIRMAÇÃO DA LOJA (atendente) =====
 const CODIGO_ADMIN_PEDIDO = String(process.env.CODIGO_ADMIN_PEDIDO || '').trim();
 
@@ -199,11 +219,11 @@ const FRETE_GRATIS_ACIMA = parseFloat(process.env.FRETE_GRATIS_ACIMA || '0');
     app.use(express.json({ limit: '10mb' }));
     app.use(express.static(path.join(__dirname, 'public')));
     const pool = new Pool({
-        host: process.env.DB_HOST || '76.13.171.134',
-        port: parseInt(process.env.DB_PORT || '5433'),
-        user: process.env.DB_USER || 'infodba',
-        password: process.env.DB_PASSWORD || 'infodba',
-        database: process.env.DB_NAME || 'db_sistema',
+        host: process.env.DB_HOST || '',
+        port: parseInt(process.env.DB_PORT || ''),
+        user: process.env.DB_USER || '',
+        password: process.env.DB_PASSWORD || '',
+        database: process.env.DB_NAME || '',
     });
     async function testConnection() {
         try {
@@ -613,6 +633,34 @@ res.json({
         }
     });
     // ==================== ROTAS PÚBLICAS ====================
+
+    // ==================== TOPPER DO BOLO (produto inativo, uso interno) ====================
+app.get('/api/topper', async (req, res) => {
+    try {
+        const result = await pool.query(
+            `SELECT p.id, p.name, pp.price
+               FROM s_products p
+               JOIN s_categories c ON c.id = p.category_id
+               JOIN s_product_prices pp ON pp.product_id = p.id AND pp.is_active = true
+              WHERE c.name = 'Toppers' AND p.is_active = false
+              ORDER BY pp.price ASC
+              LIMIT 1`
+        );
+
+        if (result.rows.length === 0) {
+            return res.json({ success: false, message: 'Topper não cadastrado' });
+        }
+
+        const r = result.rows[0];
+        res.json({
+            success: true,
+            data: { id: parseInt(r.id, 10), nome: r.name, preco: parseFloat(r.price) }
+        });
+    } catch (err) {
+        console.error('Erro ao buscar topper:', err);
+        res.status(500).json({ success: false, message: 'Erro ao buscar topper' });
+    }
+});
     app.get('/api/categorias', async (req, res) => {
         try {
             const result = await pool.query('SELECT id, name, slug, description, display_order FROM s_categories ORDER BY display_order');
@@ -695,6 +743,7 @@ res.json({
             if (!validacao.ok) {
                 return res.status(400).json({ success: false, message: validacao.msg });
             }
+            const origemPedido = origemDoPedido(req);
             const ehRetirada = String(tipo_logistica || '').toLowerCase().includes('retirada');
             const minPedido = ehRetirada ? MIN_PEDIDO_RETIRADA : MIN_PEDIDO_ENTREGA;
             const taxaEntregaNum = parseFloat(taxa_entrega) || 0;
@@ -713,11 +762,24 @@ if (minPedido > 0 && subtotalProdutos < minPedido - 0.009) {
             // TODO PEDIDO INICIA COMO PENDENTE (conforme fluxo)
             const statusInicial = 'Pendente';
             const result = await pool.query(
-                `INSERT INTO s_pedidos (nome_cliente, telefone, endereco_rua, endereco_numero, endereco_bairro, endereco_cep, items, valor_total, taxa_entrega, forma_pagamento, tipo_logistica, observacoes, data_entrega, hora_entrega, cliente_id, status, sistema)
-                VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,'1') RETURNING *`,
-                [nome_cliente, telefone, endereco_rua || '', endereco_numero || '', endereco_bairro || '', endereco_cep || '', items, valor_total, taxa_entrega || 0, forma_pagamento || '', tipo_logistica || '', observacoes || '', dataEntrega, horaEntrega, cliente_id || null, statusInicial]
+                `INSERT INTO s_pedidos (nome_cliente, telefone, endereco_rua, endereco_numero, endereco_bairro, endereco_cep, items, valor_total, taxa_entrega, forma_pagamento, tipo_logistica, observacoes, data_entrega, hora_entrega, cliente_id, status, sistema, origem)
+                VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,'1',$17) RETURNING *`,
+                [nome_cliente, telefone, endereco_rua || '', endereco_numero || '', endereco_bairro || '', endereco_cep || '', items, valor_total, taxa_entrega || 0, forma_pagamento || '', tipo_logistica || '', observacoes || '', dataEntrega, horaEntrega, cliente_id || null, statusInicial, origemPedido]
             );
             const pedido = result.rows[0];
+
+            if (origemPedido === 'Atendente') {
+                try {
+                    await pool.query(
+                        `INSERT INTO status_historico
+                            (pedido_id, status_anterior, status_novo, observacao)
+                         VALUES ($1,$2,$3,$4)`,
+                        [pedido.id, statusInicial, statusInicial, 'Pedido criado pelo atendente com o código da loja']
+                    );
+                } catch (errHist) {
+                    console.error('Erro ao registrar origem no histórico:', errHist.message);
+                }
+            }
             if (Array.isArray(itens) && itens.length > 0) {
         
             for (const item of itens) {
@@ -1852,7 +1914,20 @@ app.post('/api/pedidos/autorizar-atendente', (req, res) => {
         TENT_LOJA.delete(ip);
         console.log('[atendente] Pedido autorizado. IP:', ip);
 
-        return res.json({ success: true, autorizado: true, message: 'Pedido liberado pela loja.' });
+        // Autorização assinada: prova que o código da loja foi validado.
+        // Vale por 15 minutos e não pode ser forjada pelo navegador.
+        const autorizacao = jwt.sign(
+            { tipo: 'atendente' },
+            JWT_SECRET,
+            { expiresIn: '15m' }
+        );
+
+        return res.json({
+            success: true,
+            autorizado: true,
+            autorizacao: autorizacao,
+            message: 'Pedido liberado pela loja.'
+        });
 
     } catch (err) {
         console.error('Erro ao autorizar atendente:', err);
