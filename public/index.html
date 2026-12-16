@@ -1157,7 +1157,7 @@ function temKitFesta() {
             }
             const total = (quiloGramas / 1000) * quiloPrecoKg;
             document.getElementById('quiloPreco').textContent = 'R$ ' + fmt(total);
-            document.getElementById('quiloInfo').textContent = quiloGramas > 0 ? `${fmt(quiloGramas)}g = ${fmt(quiloGramas / 1000)} kg` : '';
+           // document.getElementById('quiloInfo').textContent = quiloGramas > 0 ? `${fmt(quiloGramas)}g = ${fmt(quiloGramas / 1000)} kg` : '';
             document.getElementById('btnQuiloConfirm').disabled = quiloGramas < 500;
         }
         async function previewQuiloDecoracao(input) {
@@ -1324,7 +1324,7 @@ function temKitFesta() {
             document.getElementById('kmDecoracaoSection').style.display = '';
             const boloExtraInput = document.getElementById('kmBoloExtraGramas');
             if (boloExtraInput) boloExtraInput.value = '';
-            document.getElementById('kmBoloExtraInfo').textContent = '+ R$ 0,00';
+            //document.getElementById('kmBoloExtraInfo').textContent = '+ R$ 0,00';
             document.getElementById('kmForminhaCor1').value = '';
             document.getElementById('kmForminhaCor2').value = '';
             document.getElementById('kmObs').value = '';
@@ -1404,7 +1404,7 @@ function temKitFesta() {
             kitBoloExtraGramas = parseFloat(String(input ? input.value : '').replace(',', '.')) || 0;
             const precoKg = precoBoloSelecionado();
             const extra = (kitBoloExtraGramas / 1000) * precoKg;
-            document.getElementById('kmBoloExtraInfo').textContent = '+ R$ ' + fmt(extra);
+           // document.getElementById('kmBoloExtraInfo').textContent = '+ R$ ' + fmt(extra);
             const total = kitPrecoAtual + extra;
             document.getElementById('kmPreco').textContent = 'R$ ' + fmt(total);
         }
@@ -1448,8 +1448,8 @@ function temKitFesta() {
             //kitDecoracaoUrl = '';
             const boloExtraInput = document.getElementById('kmBoloExtraGramas');
             if (boloExtraInput) boloExtraInput.value = '';
-            const boloInfo = document.getElementById('kmBoloExtraInfo');
-            if (boloInfo) boloInfo.textContent = '+ R$ 0,00';
+            ///const boloInfo = document.getElementById('kmBoloExtraInfo');
+           // if (boloInfo) boloInfo.textContent = '+ R$ 0,00';
             const formSel1 = document.getElementById('kmForminhaCor1');
             if (formSel1) formSel1.value = '';
             const formSel2 = document.getElementById('kmForminhaCor2');
@@ -4848,6 +4848,139 @@ function montarAvisoCheckout() {
     }
     setTimeout(iniciar, 900);
     setTimeout(iniciar, 1800);
+})();
+/* ============================================================
+   DIVERSOS POR KG — mesmo modal do bolo caseiro
+   Sem cor, sem decoração e sem topper.
+   ============================================================ */
+(function () {
+    'use strict';
+    if (window.__diversosKgAtivo) return;
+    window.__diversosKgAtivo = true;
+
+    function produtoAtual() {
+        try {
+            if (typeof quiloAtual === 'undefined' || quiloAtual == null) return null;
+            var lista = (typeof produtosData !== 'undefined' && Array.isArray(produtosData)) ? produtosData : [];
+            return lista.find(function (x) { return x.id === quiloAtual; }) || null;
+        } catch (e) { return null; }
+    }
+
+    function ehDiversosKg(p) {
+        if (!p) return false;
+        var c = String(p.categoria_nome || '').toLowerCase();
+        if (c.indexOf('diversos') === -1) return false;
+        return c.indexOf('kg') !== -1 || c.indexOf('quilo') !== -1;
+    }
+
+    function ehCaseiro(p) {
+        return p ? /caseiro/i.test(p.categoria_nome || '') : false;
+    }
+
+    // Diversos por kg ou caseiro: nada de personalização de bolo
+    function semPersonalizacao(p) {
+        return ehCaseiro(p) || ehDiversosKg(p);
+    }
+
+    function aplicarRegras() {
+        var p = produtoAtual();
+        if (!semPersonalizacao(p)) return;
+
+        var cor  = document.getElementById('quiloCorSection');
+        var deco = document.getElementById('quiloDecoracaoSection');
+        var top  = document.getElementById('quiloTopperSection');
+
+        if (cor)  cor.style.display = 'none';
+        if (deco) deco.style.display = 'none';
+        if (top)  top.style.display = 'none';
+
+        try {
+            quiloCor = '';
+            quiloDecoracaoUrl = '';
+            var selCor = document.getElementById('quiloCor');
+            if (selCor) selCor.value = '';
+        } catch (e) { /* melhor esforço */ }
+    }
+
+    function ajustarTitulo() {
+        var p = produtoAtual();
+        if (!ehDiversosKg(p)) return;
+
+        var t = document.getElementById('quiloTitle');
+        if (t) t.textContent = '⚖️ ' + (typeof quiloNome !== 'undefined' ? quiloNome : p.name);
+
+        var sub = document.getElementById('quiloSubtitle');
+        if (sub && typeof quiloPrecoKg !== 'undefined') {
+            sub.textContent = 'Preço: R$ ' + fmt(quiloPrecoKg) + ' / kg';
+        }
+    }
+
+    /* ---------- abrir o modal ---------- */
+    var _abrir = window.abrirQuiloModal;
+    if (typeof _abrir === 'function') {
+        window.abrirQuiloModal = function () {
+            var r = _abrir.apply(this, arguments);
+            try {
+                ajustarTitulo();
+                aplicarRegras();
+                // o topper sincroniza depois do fetch: reaplicar
+                setTimeout(aplicarRegras, 120);
+                setTimeout(aplicarRegras, 400);
+                setTimeout(aplicarRegras, 900);
+            } catch (e) {}
+            return r;
+        };
+    }
+
+    /* ---------- trocar a quantidade ---------- */
+    var _atualizar = window.atualizarQuiloModal;
+    if (typeof _atualizar === 'function') {
+        window.atualizarQuiloModal = function () {
+            var r = _atualizar.apply(this, arguments);
+            try { aplicarRegras(); } catch (e) {}
+            return r;
+        };
+    }
+
+    /* ---------- confirmar ---------- */
+    var _confirmar = window.confirmarQuilo;
+    if (typeof _confirmar === 'function') {
+        window.confirmarQuilo = function () {
+            if (semPersonalizacao(produtoAtual())) {
+                try { quiloCor = ''; quiloDecoracaoUrl = ''; } catch (e) {}
+            }
+            return _confirmar.apply(this, arguments);
+        };
+    }
+
+    /* ---------- tooltip dos cards ---------- */
+    function ajustarCards() {
+        document.querySelectorAll('section.categoria-secao[data-cat]').forEach(function (sec) {
+            var cat = String(sec.getAttribute('data-cat') || '').toLowerCase();
+            if (cat.indexOf('diversos') === -1) return;
+            sec.querySelectorAll('.btn-add-cart[onclick*="abrirQuiloModal"]').forEach(function (btn) {
+                btn.setAttribute('title', 'Escolher quantidade');
+            });
+        });
+    }
+
+    var grid = document.getElementById('produtosGrid');
+    if (grid) {
+        new MutationObserver(function () { setTimeout(ajustarCards, 60); })
+            .observe(grid, { childList: true, subtree: true });
+    }
+
+    function iniciar() { ajustarCards(); }
+
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', iniciar);
+    } else {
+        iniciar();
+    }
+    setTimeout(iniciar, 900);
+    setTimeout(iniciar, 1800);
+
+    console.info('[diversos-kg] regras ativas');
 })();
     </script>
 </body>
